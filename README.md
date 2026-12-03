@@ -74,7 +74,7 @@ RepoMind/
 ## Development Milestones
 
 - [x] **Milestone 1:** Project structure, Python virtual environment, FastAPI foundation, `GET /api/health`, initial Pytest suite, `.gitignore`, and documentation
-- [ ] **Milestone 2:** GitHub repository ingestion and safe file scanning
+- [x] **Milestone 2:** GitHub repository ingestion, URL validation, safe file scanning, language detection, SQLite/SQLAlchemy persistence, and repository API endpoints
 - [ ] **Milestone 3:** Code parsing and dependency extraction
 - [ ] **Milestone 4:** Embedding generation and FAISS indexing
 - [ ] **Milestone 5:** Repository-aware RAG question answering
@@ -125,10 +125,16 @@ From `RepoMind/backend`:
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Available endpoints in Milestone 1:
-- **Health Check:** `http://127.0.0.1:8000/api/health`
+Available endpoints:
+- **Health Check:** `GET http://127.0.0.1:8000/api/health`
+- **Analyze Repository:** `POST http://127.0.0.1:8000/api/repositories/analyze`
+- **Repository Summary:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}`
+- **Repository Files:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/files`
+- **Repository Structure:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/structure`
 - **Swagger UI:** `http://127.0.0.1:8000/docs`
 - **ReDoc:** `http://127.0.0.1:8000/redoc`
+
+See [docs/api_reference.md](docs/api_reference.md) for full request/response contracts and error codes.
 
 ### 3. Run Tests & Linter
 
@@ -146,3 +152,11 @@ From `RepoMind/backend`:
 1. **FastAPI Application Factory (`create_app`):** Using a `create_app(settings=...)` factory isolates configuration during unit tests and prevents global state leaks across test cases.
 2. **Typed Settings with `pydantic-settings`:** Centralizes environment-driven configuration (`REPOMIND_` prefix) including future safety caps (`max_repo_size_mb`, `max_file_count`, `max_request_body_bytes`).
 3. **Strict Router Separation:** `app/api/router.py` aggregates modular route files under `app/api/routes/`, keeping endpoint definitions decoupled from core services.
+
+## Technical Decisions (Milestone 2)
+
+1. **Public-Only GitHub Ingestion:** `url_validator.py` enforces strict HTTPS `github.com/<owner>/<repo>` URLs without embedded credentials, query parameters, or path traversal. `GitHubRepositoryFetcher` probes the unauthenticated GitHub REST API (with a smart-HTTP fallback if rate-limited) and passes `GIT_TERMINAL_PROMPT=0` so private repositories are rejected cleanly.
+2. **Zero-Execution & Symlink/Junction Protection:** Clones run in an isolated Git environment (`depth=1`, `GIT_CONFIG_COUNT` setting `core.symlinks=false`, `http.followRedirects=false`, `protocol.file.allow=never`, `submodule.recurse=false`). `file_scanner.py` walks with `followlinks=False`, detects POSIX symlinks and Windows NTFS junctions/reparse points, opens files with `O_NOFOLLOW`, and aborts with `RepositorySecurityError` if any entry resolves outside `repo_root`.
+3. **Resource & Secret Filtering:** Enforces 50 MB total repository size, 2,000 scanned files, and 1 MB per-file size caps while excluding `.git`, `node_modules`, `.venv`, `__pycache__`, `build`, `dist`, binary files (extension + UTF-8/null-byte inspection), and `.env`/key/secret files.
+4. **Protocol-Based Fetcher Injection:** `RepositoryIngestionService` accepts a `RepositoryFetcher` protocol, enabling deterministic offline tests with synthetic Git repositories and failure simulation.
+

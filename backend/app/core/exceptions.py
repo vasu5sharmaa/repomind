@@ -1,0 +1,71 @@
+"""Domain-specific exceptions mapped to structured HTTP error responses."""
+
+
+class RepoMindError(Exception):
+    """Base exception for application-level errors."""
+
+    status_code: int = 400
+    error_code: str = "repomind_error"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        error_code: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        if status_code is not None:
+            self.status_code = status_code
+        if error_code is not None:
+            self.error_code = error_code
+
+
+class InvalidRepositoryURLError(RepoMindError):
+    """Raised when a supplied GitHub repository URL is invalid or unsupported."""
+
+    status_code = 422
+    error_code = "invalid_repository_url"
+
+
+class RepositoryNotFoundOrPrivateError(RepoMindError):
+    """Raised when a remote GitHub repository does not exist or is private."""
+
+    status_code = 404
+    error_code = "repository_not_accessible"
+
+
+class RepositoryLimitExceededError(RepoMindError):
+    """Raised when a repository exceeds size or file count limits."""
+
+    status_code = 413
+    error_code = "repository_limit_exceeded"
+
+
+class RepositorySecurityError(RepoMindError):
+    """Raised when unsafe paths or symlink escapes are detected."""
+
+    status_code = 400
+    error_code = "repository_security_violation"
+
+
+class RepositoryNetworkError(RepoMindError):
+    """Raised when GitHub or git network operations fail."""
+
+    status_code = 502
+    error_code = "repository_network_error"
+
+
+class RepositoryNotFoundError(RepoMindError):
+    """Raised when an analyzed repository ID is not found in the database."""
+
+    status_code = 404
+    error_code = "repository_not_found"
+
+
+class RepositoryConflictError(RepoMindError):
+    """Raised when an ingestion for the same repository is already in progress."""
+
+    status_code = 409
+    error_code = "repository_already_in_progress"

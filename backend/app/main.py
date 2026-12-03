@@ -4,12 +4,16 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api.router import api_router
 from app.core.config import Settings, get_settings
+from app.core.exceptions import RepoMindError
 from app.core.logging import configure_logging
+from app.database.session import create_db_engine, create_session_factory, init_db
+from app.services.ingestion_service import RepositoryIngestionService
 
 logger = logging.getLogger(__name__)
 
@@ -26,12 +30,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     yield
     logger.info("Shutting down %s", settings.app_name)
+    app.state.db_engine.dispose()
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    ingestion_service: RepositoryIngestionService | None = None,
+) -> FastAPI:
     """Create and configure a FastAPI application instance."""
     resolved_settings = settings or get_settings()
     configure_logging(resolved_settings.log_level)
+
+    resolved_settings.data_dir.mkdir(parents=True, exist_ok=True)
+    engine = create_db_engine(resolved_settings.resolved_database_url)
+    init_db(engine)
+    session_factory = create_session_factory(engine)
 
     application = FastAPI(
         title=resolved_settings.app_name,
@@ -43,6 +57,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     application.state.settings = resolved_settings
+    application.state.db_engine = engine
+    application.state.session_factory = session_factory
+    if ingestion_service is not None:
+        application.state.ingestion_service = ingestion_service
 
     application.add_middleware(
         CORSMiddleware,
@@ -51,6 +69,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @application.middleware("http")
+    async def enforce_request_size_limit(request: Request, call_next):
+        content_length = request.headers.get("content-length")
+        if content_length is not None:
+            try:
+                if int(content_length) > resolved_settings.max_request_body_bytes:
+                    return JSONResponse(
+                        status_code=413,
+                        content={
+                            "detail": "Request payload exceeds maximum allowed size.",
+                            "error_code": "request_too_large",
+                        },
+                    )
+            except ValueError:
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "detail": "Invalid Content-Length header.",
+                        "error_code": "invalid_content_length",
+                    },
+                )
+        return await call_next(request)
+
+    @application.exception_handler(RepoMindError)
+    async def repomind_exception_handler(_request: Request, exc: RepoMindError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "detail": exc.message,
+                "error_code": exc.error_code,
+            },
+        )
 
     application.include_router(api_router, prefix=resolved_settings.api_prefix)
     return application
