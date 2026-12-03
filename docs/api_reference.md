@@ -105,3 +105,53 @@ Returns extracted `import` and `from ... import ...` statements with their resol
 
 ### `GET /api/repositories/{repository_id}/dependencies`
 Returns bounded internal file-to-file dependency edges (`limit` default `500`, `1..1000`; `offset` default `0`), manifest-verified `external_packages`, `stdlib_modules`, `unresolved_imports`, self-loops / strongly connected cycle witnesses (`circular_cycles`), and `strongly_connected_groups`.
+
+---
+
+## Code Embeddings & Semantic Search (Milestone 4)
+
+### `POST /api/repositories/{repository_id}/index`
+Builds (or reuses if non-stale) an immutable FAISS `IndexFlatIP` vector generation using `sentence-transformers/all-MiniLM-L6-v2` on local CPU (`batch_size=16`, 384-dim L2-normalized vectors). Python repositories require a completed M3 parse run first (`409 repository_not_parsed`). Empty and non-Python repositories succeed with `parse_run_id: null`.
+
+**Request Body (optional):**
+```json
+{
+  "force_rebuild": false
+}
+```
+
+**Status Codes:**
+- `200 OK`: Index generation built or reused.
+- `404 Not Found`: Repository ID not found.
+- `409 Conflict`: `repository_not_ready`, `repository_not_parsed` (Python repo unparsed), or `indexing_in_progress`.
+- `413 Payload Too Large`: Exceeds `max_chunks_per_repo` (`10000`).
+- `503 Service Unavailable`: `embedding_model_unavailable`.
+
+---
+
+### `GET /api/repositories/{repository_id}/index/status`
+Returns active generation status (`not_indexed`, `building`, `completed`, `stale`, `corrupt`), `is_stale`, `active_generation_id`, `parse_run_id`, model metadata, `chunk_count`, and `vector_count`. Never triggers indexing.
+
+---
+
+### `POST /api/repositories/{repository_id}/search`
+Runs exact cosine similarity search against the active non-stale FAISS index with optional metadata filters.
+
+**Request Body:**
+```json
+{
+  "query": "where is JWT authentication validated?",
+  "top_k": 10,
+  "file_path_prefix": "src/",
+  "language": "Python",
+  "symbol_type": "function"
+}
+```
+
+**Status Codes:**
+- `200 OK`: Ranked hits with `score`, `file_path`, `symbol_name`, `symbol_type`, `start_line`, `end_line`, and `snippet`.
+- `400 Bad Request`: Unsafe `file_path_prefix` filter.
+- `404 Not Found`: Repository ID not found.
+- `409 Conflict`: `repository_not_indexed`, `index_stale`, or `index_corrupt`.
+- `422 Unprocessable Entity`: Blank/oversized query or `top_k` outside `1..50`.
+- `503 Service Unavailable`: `embedding_model_unavailable`.

@@ -76,7 +76,7 @@ RepoMind/
 - [x] **Milestone 1:** Project structure, Python virtual environment, FastAPI foundation, `GET /api/health`, initial Pytest suite, `.gitignore`, and documentation
 - [x] **Milestone 2:** GitHub repository ingestion, URL validation, safe file scanning, language detection, SQLite/SQLAlchemy persistence, and repository API endpoints
 - [x] **Milestone 3:** Python AST code parsing, import resolution, NetworkX SCC circular-dependency analysis, and symbols/imports/dependencies APIs
-- [ ] **Milestone 4:** Embedding generation and FAISS indexing
+- [x] **Milestone 4:** Code-aware AST chunking, local `all-MiniLM-L6-v2` CPU embeddings, generation-based FAISS `IndexFlatIP` persistence, and semantic search APIs
 - [ ] **Milestone 5:** Repository-aware RAG question answering
 - [ ] **Milestone 6:** Architecture visualization and code quality analysis
 - [ ] **Milestone 7:** React dashboard and frontend integration
@@ -117,12 +117,42 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+**WSL2 / Linux CPU ML Environment (Required for Milestone 4 Semantic Search):**
+
+Windows Smart App Control blocks some unsigned PyPI native extensions (`torch`, `faiss-cpu`, `regex`), so Milestone 4 vector indexing and CPU inference run cleanly in Ubuntu WSL2 using locked CPU-only dependencies:
+
+```bash
+cd backend
+python3 -m venv ~/.venvs/repomind
+source ~/.venvs/repomind/bin/activate
+pip install -r requirements-wsl.lock.txt
+```
+
+When running in WSL2, store SQLite, repository clones, and FAISS indexes on the Linux filesystem instead of `/mnt/c`:
+
+```bash
+export REPOMIND_DATA_DIR="$HOME/.local/share/repomind/data"
+# Optional explicit SQLite override (defaults to $REPOMIND_DATA_DIR/repomind.db):
+# export REPOMIND_DATABASE_URL="sqlite:///$HOME/.local/share/repomind/data/repomind.db"
+```
+
+When `REPOMIND_DATA_DIR` is not explicitly configured under WSL2, `Settings` automatically defaults to `$HOME/.local/share/repomind/data` rather than `./data` under `/mnt/c`, while native Windows keeps `./data`.
+
+> **Note:** `backend/requirements.txt` remains free of ML binaries so Milestones 1–3 continue running natively on Windows.
+
 ### 2. Run the FastAPI Server
 
-From `RepoMind/backend`:
+From `RepoMind/backend` (**Windows M1–M3**):
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+From `RepoMind/backend` (**WSL2 M1–M4**):
+
+```bash
+export REPOMIND_DATA_DIR="$HOME/.local/share/repomind/data"
+~/.venvs/repomind/bin/python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 Available endpoints:
@@ -135,6 +165,9 @@ Available endpoints:
 - **Extracted Symbols:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/symbols`
 - **Extracted Imports:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/imports`
 - **Dependency Graph & Cycles:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/dependencies`
+- **Build Vector Index:** `POST http://127.0.0.1:8000/api/repositories/{repository_id}/index`
+- **Index Status:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/index/status`
+- **Semantic Code Search:** `POST http://127.0.0.1:8000/api/repositories/{repository_id}/search`
 - **Swagger UI:** `http://127.0.0.1:8000/docs`
 - **ReDoc:** `http://127.0.0.1:8000/redoc`
 
@@ -170,4 +203,11 @@ From `RepoMind/backend`:
 2. **Zero-Execution Python AST Parsing:** `PythonAstParser` reads files via `O_NOFOLLOW` + `S_ISREG`, catches `SyntaxError`, `RecursionError`, and `UnicodeDecodeError` per file, and preserves exact `start_line` / `end_line` citations for functions, async functions, classes, methods, arguments, decorators, docstrings, and module definitions.
 3. **Evidence-Based Import Classification & SCC Cycle Detection:** `dependency_analyzer.py` resolves flat and `src/` layouts, `__init__.py` packages, relative imports, and aliases; classifies third-party imports as `external` only when declared in repository manifests (`pyproject.toml`, `requirements*.txt`, `setup.cfg`, `Pipfile`, or static `setup.py` AST); and detects cycles in $O(V + E)$ via `nx.strongly_connected_components` + self-loops (capped at 50 reported cycles) instead of unrestricted `nx.simple_cycles()`.
 4. **Atomic `force_reparse` & Explicit Parse Trigger:** Lazy parsing on `GET` endpoints is disabled by default (`409 repository_not_parsed`). Parsing prepares all artifacts in memory and swaps DB rows atomically so a failed `force_reparse` preserves prior successful results.
+
+## Technical Decisions (Milestone 4)
+
+1. **Code-Aware AST Chunking with Safe Fallback:** `app/embeddings/chunker.py` chunks parsed Python files along M3 `CodeSymbol` boundaries (`module_header`, `function`, `async_function`, `class` header, `method`) and splits oversized symbols with line overlap, falling back to sliding line windows for syntax-error Python or non-Python text files.
+2. **Lazy CPU-Only `all-MiniLM-L6-v2` Embeddings:** `LocalSentenceTransformerProvider` uses a double-checked `threading.Lock()` for process-wide lazy CPU loading (`batch_size=16`, 384-dim L2-normalized vectors) without model downloads during app startup or offline unit tests.
+3. **Immutable Generation-Based FAISS `IndexFlatIP`:** Builds `index.faiss` and `manifest.json` in `data/indexes/<repo_id>/generations/<gen_id>/`, validates dimensions/counts/SHA-256 before SQLite activation, enforces single `building` and single `active` generations via SQLite unique partial indexes, recovers interrupted builds on boot, and detects stale indexes (`409 index_stale`) via `parse_run_id` + `repo_fingerprint`.
+4. **Exact Filtered Search:** Uses FAISS `IDSelectorBatch` with SQLite-resolved `vector_id`s (and exact `reconstruct` + NumPy subset dot-product fallback if unsupported) rather than approximate over-fetching.
 

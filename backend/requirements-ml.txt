@@ -1,0 +1,9 @@
+# WSL2 / Linux CPU-only ML Dependencies (Milestone 4)
+# Keeps Windows M1-M3 backend/requirements.txt working without native Windows DLL blocks.
+-r requirements.txt
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+torch==2.15.0+cpu
+numpy==2.5.5
+faiss-cpu==1.16.0
+sentence-transformers==6.3.0

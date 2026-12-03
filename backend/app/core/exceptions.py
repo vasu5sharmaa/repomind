@@ -76,3 +76,38 @@ class RepositoryNotParsedError(RepoMindError):
 
     status_code = 409
     error_code = "repository_not_parsed"
+
+
+class RepositoryNotIndexedError(RepoMindError):
+    """Raised when semantic search is called before the repository has been indexed."""
+
+    status_code = 409
+    error_code = "repository_not_indexed"
+
+
+class IndexStaleError(RepoMindError):
+    """Raised when the active vector index no longer matches current parse/files."""
+
+    status_code = 409
+    error_code = "index_stale"
+
+
+class IndexCorruptError(RepoMindError):
+    """Raised when an active FAISS index fails integrity or checksum validation."""
+
+    status_code = 409
+    error_code = "index_corrupt"
+
+
+class IndexingConflictError(RepoMindError):
+    """Raised when another indexing build is already running for the repository."""
+
+    status_code = 409
+    error_code = "indexing_in_progress"
+
+
+class EmbeddingModelError(RepoMindError):
+    """Raised when the local embedding model or ML dependencies cannot be loaded."""
+
+    status_code = 503
+    error_code = "embedding_model_unavailable"

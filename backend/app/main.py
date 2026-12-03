@@ -13,6 +13,9 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import RepoMindError
 from app.core.logging import configure_logging
 from app.database.session import create_db_engine, create_session_factory, init_db
+from app.embeddings.embedder import EmbeddingProvider
+from app.embeddings.vector_store import FaissVectorStore
+from app.services.indexing_service import recover_interrupted_index_generations
 from app.services.ingestion_service import RepositoryIngestionService
 
 logger = logging.getLogger(__name__)
@@ -37,6 +40,7 @@ def create_app(
     settings: Settings | None = None,
     *,
     ingestion_service: RepositoryIngestionService | None = None,
+    embedding_provider: EmbeddingProvider | None = None,
 ) -> FastAPI:
     """Create and configure a FastAPI application instance."""
     resolved_settings = settings or get_settings()
@@ -46,6 +50,10 @@ def create_app(
     engine = create_db_engine(resolved_settings.resolved_database_url)
     init_db(engine)
     session_factory = create_session_factory(engine)
+
+    # Recover interrupted index builds and orphan staging directories safely on boot
+    with session_factory() as db:
+        recover_interrupted_index_generations(db, resolved_settings)
 
     application = FastAPI(
         title=resolved_settings.app_name,
@@ -59,8 +67,16 @@ def create_app(
     application.state.settings = resolved_settings
     application.state.db_engine = engine
     application.state.session_factory = session_factory
+    application.state.vector_store = FaissVectorStore(
+        indexes_dir=resolved_settings.indexes_dir,
+        max_cached_indexes=resolved_settings.max_loaded_faiss_indexes,
+    )
     if ingestion_service is not None:
+        if ingestion_service.vector_store is None:
+            ingestion_service.vector_store = application.state.vector_store
         application.state.ingestion_service = ingestion_service
+    if embedding_provider is not None:
+        application.state.embedding_provider = embedding_provider
 
     application.add_middleware(
         CORSMiddleware,

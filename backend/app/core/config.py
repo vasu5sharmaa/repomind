@@ -1,9 +1,31 @@
 """Application configuration loaded from environment variables."""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _is_wsl_environment() -> bool:
+    """Return True when running inside Windows Subsystem for Linux (WSL/WSL2)."""
+    if os.name != "posix":
+        return False
+    if "WSL_DISTRO_NAME" in os.environ or "WSL_INTEROP" in os.environ:
+        return True
+    try:
+        proc_version = Path("/proc/version").read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    return "microsoft" in proc_version.lower()
+
+
+def _default_data_dir() -> Path:
+    """Use Linux-native storage on WSL2 so SQLite, clones, and FAISS avoid /mnt/c."""
+    if _is_wsl_environment():
+        return Path.home() / ".local" / "share" / "repomind" / "data"
+    return Path("./data")
 
 
 class Settings(BaseSettings):
@@ -38,7 +60,20 @@ class Settings(BaseSettings):
     git_clone_timeout_seconds: int = 90
     auto_parse_on_read: bool = False
 
-    data_dir: Path = Path("./data")
+    # Milestone 4: Code chunking, embeddings, and FAISS vector search
+    embedding_model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
+    embedding_dimension: int = 384
+    embedding_batch_size: int = 16
+    model_cache_dir: Path | None = None
+    chunk_max_chars: int = 1800
+    chunk_max_lines: int = 80
+    chunk_fallback_lines: int = 60
+    chunk_overlap_lines: int = 8
+    max_chunks_per_repo: int = 10000
+    max_loaded_faiss_indexes: int = 4
+    auto_index_on_search: bool = False
+
+    data_dir: Path = Field(default_factory=_default_data_dir)
     database_url: str | None = None
 
     @property
@@ -58,6 +93,11 @@ class Settings(BaseSettings):
     def repos_dir(self) -> Path:
         """Directory where cloned repositories are stored in isolation."""
         return self.data_dir / "repos"
+
+    @property
+    def indexes_dir(self) -> Path:
+        """Directory where per-repository FAISS index generations are stored."""
+        return self.data_dir / "indexes"
 
 
 @lru_cache

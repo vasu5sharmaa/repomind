@@ -18,6 +18,7 @@ from app.core.exceptions import (
     RepositoryNotFoundError,
     RepositorySecurityError,
 )
+from app.embeddings.vector_store import FaissVectorStore
 from app.models.repository import Repository, RepositoryFile
 from app.services.file_scanner import ScanResult, scan_repository
 from app.services.github_client import (
@@ -54,6 +55,7 @@ class RepositoryIngestionService:
         self,
         settings: Settings,
         fetcher: RepositoryFetcher | None = None,
+        vector_store: FaissVectorStore | None = None,
     ) -> None:
         self.settings = settings
         self.fetcher = fetcher or GitHubRepositoryFetcher(
@@ -61,6 +63,7 @@ class RepositoryIngestionService:
             request_timeout_seconds=settings.github_request_timeout_seconds,
             clone_timeout_seconds=settings.git_clone_timeout_seconds,
         )
+        self.vector_store = vector_store
 
     def _find_existing_repository(
         self,
@@ -176,14 +179,23 @@ class RepositoryIngestionService:
             db.add_all(file_records)
 
             if force_refresh and existing is not None and existing.id != repo_id:
+                old_id = existing.id
                 old_path = Path(existing.local_path) if existing.local_path else None
+                old_index_dir = self.settings.indexes_dir / old_id
+                if self.vector_store is not None:
+                    self.vector_store.invalidate_repository(old_id)
                 db.delete(existing)
                 db.commit()
                 if old_path is not None:
                     try:
                         safe_rmtree(old_path)
                     except OSError:
-                        logger.warning("Failed to remove old workspace for %s", existing.id)
+                        logger.warning("Failed to remove old workspace for %s", old_id)
+                if old_index_dir.exists():
+                    try:
+                        safe_rmtree(old_index_dir)
+                    except OSError:
+                        logger.warning("Failed to remove old index dir for %s", old_id)
             else:
                 db.commit()
 
