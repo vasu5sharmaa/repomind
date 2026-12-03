@@ -43,7 +43,8 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
 
 
 def init_db(engine: Engine) -> None:
-    """Create all registered ORM tables if they do not exist."""
+    """Create all registered ORM tables safely if they do not exist."""
+    import app.models.code_analysis  # noqa: F401
     import app.models.repository  # noqa: F401
 
     Base.metadata.create_all(bind=engine)

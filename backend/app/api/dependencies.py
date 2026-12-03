@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.services.ingestion_service import RepositoryIngestionService
+from app.services.parsing_service import CodeParsingService
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -30,3 +31,11 @@ def get_ingestion_service(request: Request) -> RepositoryIngestionService:
     if custom_service is not None:
         return custom_service
     return RepositoryIngestionService(settings=request.app.state.settings)
+
+
+def get_parsing_service(request: Request) -> CodeParsingService:
+    """Return configured CodeParsingService (or test-injected instance)."""
+    custom_service = getattr(request.app.state, "parsing_service", None)
+    if custom_service is not None:
+        return custom_service
+    return CodeParsingService(settings=request.app.state.settings)

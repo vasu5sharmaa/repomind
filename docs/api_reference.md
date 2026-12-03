@@ -55,3 +55,53 @@ Returns a paginated list of scanned safe files.
 
 ### `GET /api/repositories/{repository_id}/structure`
 Returns the nested directory tree of safe scanned files.
+
+---
+
+## Code Parsing & Dependencies (Milestone 3)
+
+### `POST /api/repositories/{repository_id}/parse`
+Statically parses supported source files (Python AST in Milestone 3; never executes repository code), resolves internal/relative/stdlib/manifest-declared external imports, detects circular import SCCs with NetworkX, and persists results atomically.
+
+**Request Body (optional):**
+```json
+{
+  "force_reparse": false
+}
+```
+- When `force_reparse` is `false` (default), an existing completed parse run is returned idempotently.
+- When `force_reparse` is `true`, new results are prepared in memory and swapped atomically; a failed reparse preserves prior successful results.
+
+**Status Codes:**
+- `200 OK`: Parsing completed or reused.
+- `404 Not Found`: Repository ID not found.
+- `409 Conflict`: Repository ingestion is not completed or local workspace is unavailable.
+
+---
+
+### `GET /api/repositories/{repository_id}/symbols`
+Returns extracted functions, async functions, classes, methods, and module-level variables with exact `start_line` and `end_line` references.
+
+> **Note:** Lazy parsing is disabled by default. If the repository has not been parsed yet, this endpoint returns `409 Conflict` (`repository_not_parsed`) directing the client to `POST /api/repositories/{repository_id}/parse`.
+
+**Query Parameters:**
+- `file_path` (optional): Exact relative file path filter.
+- `kind` (optional): Symbol kind (`function`, `async_function`, `class`, `method`, `async_method`, `module_variable`).
+- `name` (optional): Case-insensitive substring match on symbol name.
+- `limit` (default `200`, `1..1000`) & `offset` (default `0`).
+
+---
+
+### `GET /api/repositories/{repository_id}/imports`
+Returns extracted `import` and `from ... import ...` statements with their resolved classification.
+
+**Query Parameters:**
+- `file_path` (optional): Exact relative source file path filter.
+- `category` (optional): `internal`, `external`, `stdlib`, or `unresolved`.
+- `resolution_status` (optional): `resolved` or `unresolved`.
+- `limit` (default `200`, `1..1000`) & `offset` (default `0`).
+
+---
+
+### `GET /api/repositories/{repository_id}/dependencies`
+Returns bounded internal file-to-file dependency edges (`limit` default `500`, `1..1000`; `offset` default `0`), manifest-verified `external_packages`, `stdlib_modules`, `unresolved_imports`, self-loops / strongly connected cycle witnesses (`circular_cycles`), and `strongly_connected_groups`.

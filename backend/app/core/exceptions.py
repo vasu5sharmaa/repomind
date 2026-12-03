@@ -69,3 +69,10 @@ class RepositoryConflictError(RepoMindError):
 
     status_code = 409
     error_code = "repository_already_in_progress"
+
+
+class RepositoryNotParsedError(RepoMindError):
+    """Raised when code-analysis endpoints are queried before parsing has run."""
+
+    status_code = 409
+    error_code = "repository_not_parsed"

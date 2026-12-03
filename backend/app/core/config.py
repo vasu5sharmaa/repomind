@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     max_request_body_bytes: int = 1_048_576  # 1 MiB
     github_request_timeout_seconds: float = 15.0
     git_clone_timeout_seconds: int = 90
+    auto_parse_on_read: bool = False
 
     data_dir: Path = Path("./data")
     database_url: str | None = None

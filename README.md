@@ -75,7 +75,7 @@ RepoMind/
 
 - [x] **Milestone 1:** Project structure, Python virtual environment, FastAPI foundation, `GET /api/health`, initial Pytest suite, `.gitignore`, and documentation
 - [x] **Milestone 2:** GitHub repository ingestion, URL validation, safe file scanning, language detection, SQLite/SQLAlchemy persistence, and repository API endpoints
-- [ ] **Milestone 3:** Code parsing and dependency extraction
+- [x] **Milestone 3:** Python AST code parsing, import resolution, NetworkX SCC circular-dependency analysis, and symbols/imports/dependencies APIs
 - [ ] **Milestone 4:** Embedding generation and FAISS indexing
 - [ ] **Milestone 5:** Repository-aware RAG question answering
 - [ ] **Milestone 6:** Architecture visualization and code quality analysis
@@ -131,6 +131,10 @@ Available endpoints:
 - **Repository Summary:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}`
 - **Repository Files:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/files`
 - **Repository Structure:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/structure`
+- **Parse Repository Code:** `POST http://127.0.0.1:8000/api/repositories/{repository_id}/parse`
+- **Extracted Symbols:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/symbols`
+- **Extracted Imports:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/imports`
+- **Dependency Graph & Cycles:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/dependencies`
 - **Swagger UI:** `http://127.0.0.1:8000/docs`
 - **ReDoc:** `http://127.0.0.1:8000/redoc`
 
@@ -159,4 +163,11 @@ From `RepoMind/backend`:
 2. **Zero-Execution & Symlink/Junction Protection:** Clones run in an isolated Git environment (`depth=1`, `GIT_CONFIG_COUNT` setting `core.symlinks=false`, `http.followRedirects=false`, `protocol.file.allow=never`, `submodule.recurse=false`). `file_scanner.py` walks with `followlinks=False`, detects POSIX symlinks and Windows NTFS junctions/reparse points, opens files with `O_NOFOLLOW`, and aborts with `RepositorySecurityError` if any entry resolves outside `repo_root`.
 3. **Resource & Secret Filtering:** Enforces 50 MB total repository size, 2,000 scanned files, and 1 MB per-file size caps while excluding `.git`, `node_modules`, `.venv`, `__pycache__`, `build`, `dist`, binary files (extension + UTF-8/null-byte inspection), and `.env`/key/secret files.
 4. **Protocol-Based Fetcher Injection:** `RepositoryIngestionService` accepts a `RepositoryFetcher` protocol, enabling deterministic offline tests with synthetic Git repositories and failure simulation.
+
+## Technical Decisions (Milestone 3)
+
+1. **Extensible `CodeParser` / `ParserRegistry` Architecture:** `app/analyzers/base.py` decouples downstream dependency analysis and persistence from language-specific parsers so Tree-sitter parsers (JavaScript/TypeScript) can be registered cleanly later.
+2. **Zero-Execution Python AST Parsing:** `PythonAstParser` reads files via `O_NOFOLLOW` + `S_ISREG`, catches `SyntaxError`, `RecursionError`, and `UnicodeDecodeError` per file, and preserves exact `start_line` / `end_line` citations for functions, async functions, classes, methods, arguments, decorators, docstrings, and module definitions.
+3. **Evidence-Based Import Classification & SCC Cycle Detection:** `dependency_analyzer.py` resolves flat and `src/` layouts, `__init__.py` packages, relative imports, and aliases; classifies third-party imports as `external` only when declared in repository manifests (`pyproject.toml`, `requirements*.txt`, `setup.cfg`, `Pipfile`, or static `setup.py` AST); and detects cycles in $O(V + E)$ via `nx.strongly_connected_components` + self-loops (capped at 50 reported cycles) instead of unrestricted `nx.simple_cycles()`.
+4. **Atomic `force_reparse` & Explicit Parse Trigger:** Lazy parsing on `GET` endpoints is disabled by default (`409 repository_not_parsed`). Parsing prepares all artifacts in memory and swaps DB rows atomically so a failed `force_reparse` preserves prior successful results.
 
