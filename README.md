@@ -1,0 +1,148 @@
+# RepoMind
+
+### Your AI-Powered GitHub Repository Intelligence Engine
+
+RepoMind is a local-first, zero-budget AI software engineering platform that analyzes public GitHub repositories, maps code architecture and dependencies, runs static quality and security checks, and answers natural-language codebase questions with verified source citations.
+
+---
+
+## Key Principles
+
+- **Zero Paid APIs:** Designed to run 100% locally without OpenAI, Anthropic, or Gemini API keys, and without paid cloud services.
+- **CPU-Friendly Performance:** Optimized for standard developer laptops (12 GB RAM, CPU-only inference) with lazy model loading and lightweight open-source models.
+- **Grounded & Safe:** Repository code is never executed during analysis, and AI responses are designed around strict source-citation grounding and a deterministic extractive fallback when no local LLM is running.
+
+---
+
+## Planned System Architecture
+
+```text
+GitHub Repository URL
+        │
+        ▼
+Repository Ingestion & Safe File Scanner
+        │
+        ▼
+Language Detection & Code Parsing (Python AST / Tree-sitter)
+        │
+        ├──► Code Chunking → Embeddings (all-MiniLM-L6-v2) → FAISS CPU Index → RAG QA + Citations
+        │
+        └──► Dependency Graph (NetworkX) + Static Analysis (Ruff / AST / Bandit)
+                                      │
+                                      ▼
+                               FastAPI Backend
+                                      │
+                                      ▼
+                          React + TypeScript Dashboard
+```
+
+---
+
+## Project Structure
+
+```text
+RepoMind/
+├── backend/
+│   ├── app/
+│   │   ├── api/            # FastAPI routers and HTTP endpoints
+│   │   ├── core/           # Settings and structured logging
+│   │   ├── models/         # SQLAlchemy database models
+│   │   ├── schemas/        # Pydantic request/response contracts
+│   │   ├── services/       # Ingestion, file scanning, and reporting services
+│   │   ├── analyzers/      # AST / Tree-sitter parsers, dependency & quality analyzers
+│   │   ├── embeddings/     # Code chunking, Sentence Transformers, FAISS index
+│   │   ├── rag/            # Retrieval-augmented QA and deterministic fallback
+│   │   ├── database/       # SQLite / SQLAlchemy setup
+│   │   └── main.py         # FastAPI app factory and ASGI entrypoint
+│   ├── tests/              # Pytest test suite
+│   ├── pyproject.toml      # Pytest and Ruff configuration
+│   └── requirements.txt    # Backend Python dependencies
+├── frontend/               # React + Vite + TypeScript dashboard (Milestone 7)
+│   └── src/
+│       ├── components/
+│       ├── pages/
+│       ├── services/
+│       └── hooks/
+├── sample_repositories/    # Synthetic sample repositories for testing
+├── docs/                   # Architecture and design documentation
+├── scripts/                # Local helper scripts
+└── .github/workflows/      # CI workflows
+```
+
+---
+
+## Development Milestones
+
+- [x] **Milestone 1:** Project structure, Python virtual environment, FastAPI foundation, `GET /api/health`, initial Pytest suite, `.gitignore`, and documentation
+- [ ] **Milestone 2:** GitHub repository ingestion and safe file scanning
+- [ ] **Milestone 3:** Code parsing and dependency extraction
+- [ ] **Milestone 4:** Embedding generation and FAISS indexing
+- [ ] **Milestone 5:** Repository-aware RAG question answering
+- [ ] **Milestone 6:** Architecture visualization and code quality analysis
+- [ ] **Milestone 7:** React dashboard and frontend integration
+- [ ] **Milestone 8:** Testing, optimization, documentation, and Docker
+
+---
+
+## Local Setup & Running (Milestone 1)
+
+### Prerequisites
+
+- **Python:** 3.11+ (verified locally on Python 3.14; Python 3.11+ is supported)
+- **Git:** 2.x+
+- **Node.js & npm:** Required later in Milestone 7 for the React frontend
+
+### 1. Backend Virtual Environment & Dependencies
+
+From the `RepoMind` repository root:
+
+**Windows (PowerShell):**
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+> **Note (Windows PowerShell):** If script execution is restricted on your system, you can invoke `.venv\Scripts\python.exe` directly without activating, e.g.:
+> `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`
+
+**macOS / Linux:**
+
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### 2. Run the FastAPI Server
+
+From `RepoMind/backend`:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Available endpoints in Milestone 1:
+- **Health Check:** `http://127.0.0.1:8000/api/health`
+- **Swagger UI:** `http://127.0.0.1:8000/docs`
+- **ReDoc:** `http://127.0.0.1:8000/redoc`
+
+### 3. Run Tests & Linter
+
+From `RepoMind/backend`:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m ruff check app tests
+```
+
+---
+
+## Technical Decisions (Milestone 1)
+
+1. **FastAPI Application Factory (`create_app`):** Using a `create_app(settings=...)` factory isolates configuration during unit tests and prevents global state leaks across test cases.
+2. **Typed Settings with `pydantic-settings`:** Centralizes environment-driven configuration (`REPOMIND_` prefix) including future safety caps (`max_repo_size_mb`, `max_file_count`, `max_request_body_bytes`).
+3. **Strict Router Separation:** `app/api/router.py` aggregates modular route files under `app/api/routes/`, keeping endpoint definitions decoupled from core services.
