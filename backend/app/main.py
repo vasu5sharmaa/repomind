@@ -17,6 +17,10 @@ from app.embeddings.embedder import EmbeddingProvider
 from app.embeddings.vector_store import FaissVectorStore
 from app.rag.llm_provider import LlmAnswerProvider
 from app.rag.retriever import CodeRetriever
+from app.services.architecture_analysis_service import (
+    ArchitectureAnalysisService,
+    recover_interrupted_analysis_runs,
+)
 from app.services.indexing_service import recover_interrupted_index_generations
 from app.services.ingestion_service import RepositoryIngestionService
 
@@ -45,6 +49,7 @@ def create_app(
     embedding_provider: EmbeddingProvider | None = None,
     code_retriever: CodeRetriever | None = None,
     llm_provider: LlmAnswerProvider | None = None,
+    architecture_analysis_service: ArchitectureAnalysisService | None = None,
 ) -> FastAPI:
     """Create and configure a FastAPI application instance."""
     resolved_settings = settings or get_settings()
@@ -55,9 +60,10 @@ def create_app(
     init_db(engine)
     session_factory = create_session_factory(engine)
 
-    # Recover interrupted index builds and orphan staging directories safely on boot
+    # Recover interrupted index builds and stale abandoned analyses safely on boot
     with session_factory() as db:
         recover_interrupted_index_generations(db, resolved_settings)
+        recover_interrupted_analysis_runs(db, resolved_settings)
 
     application = FastAPI(
         title=resolved_settings.app_name,
@@ -85,6 +91,8 @@ def create_app(
         application.state.code_retriever = code_retriever
     if llm_provider is not None:
         application.state.llm_provider = llm_provider
+    if architecture_analysis_service is not None:
+        application.state.architecture_analysis_service = architecture_analysis_service
 
     application.add_middleware(
         CORSMiddleware,

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Connection, Engine, create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 
@@ -15,6 +15,7 @@ def create_db_engine(database_url: str) -> Engine:
     connect_args: dict[str, object] = {}
     if database_url.startswith("sqlite"):
         connect_args["check_same_thread"] = False
+        connect_args["timeout"] = 15.0
         # Ensure parent directory exists for file-backed SQLite databases
         if database_url.startswith("sqlite:///") and not database_url.endswith(":memory:"):
             raw_path = database_url.removeprefix("sqlite:///")
@@ -44,9 +45,75 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
 
 def init_db(engine: Engine) -> None:
     """Create all registered ORM tables safely if they do not exist."""
+    import app.models.architecture  # noqa: F401
     import app.models.code_analysis  # noqa: F401
     import app.models.embeddings  # noqa: F401
     import app.models.rag  # noqa: F401
     import app.models.repository  # noqa: F401
 
-    Base.metadata.create_all(bind=engine)
+    if engine.dialect.name == "sqlite":
+        with engine.connect() as conn:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            try:
+                Base.metadata.create_all(bind=conn)
+                _ensure_m6_lease_columns_on_conn(conn)
+                conn.exec_driver_sql("COMMIT")
+            except Exception:
+                conn.exec_driver_sql("ROLLBACK")
+                raise
+        return
+
+    with engine.begin() as conn:
+        Base.metadata.create_all(bind=conn)
+        _ensure_m6_lease_columns_on_conn(conn)
+
+
+def _build_m6_lease_migration_statements(existing_columns: set[str]) -> list[str]:
+    """Return additive DDL statements needed to add M6 lease columns and indexes."""
+    statements: list[str] = []
+    if "owner_token" not in existing_columns:
+        statements.append("ALTER TABLE repository_analysis_runs ADD COLUMN owner_token VARCHAR(64)")
+    if "heartbeat_at" not in existing_columns:
+        statements.append("ALTER TABLE repository_analysis_runs ADD COLUMN heartbeat_at DATETIME")
+    if "lease_expires_at" not in existing_columns:
+        statements.append(
+            "ALTER TABLE repository_analysis_runs ADD COLUMN lease_expires_at DATETIME"
+        )
+    if not statements:
+        return []
+    statements.append(
+        "CREATE INDEX IF NOT EXISTS ix_repository_analysis_runs_owner_token "
+        "ON repository_analysis_runs (owner_token)"
+    )
+    statements.append(
+        "CREATE INDEX IF NOT EXISTS ix_repository_analysis_runs_lease_expires_at "
+        "ON repository_analysis_runs (lease_expires_at)"
+    )
+    return statements
+
+
+def _ensure_m6_lease_columns_on_conn(conn: Connection) -> None:
+    """Inspect and apply missing M6 lease columns within the caller's active write transaction."""
+    inspector = inspect(conn)
+    if "repository_analysis_runs" not in inspector.get_table_names():
+        return
+    existing = {col["name"] for col in inspector.get_columns("repository_analysis_runs")}
+    for stmt in _build_m6_lease_migration_statements(existing):
+        conn.execute(text(stmt))
+
+
+def _ensure_m6_lease_columns(engine: Engine) -> None:
+    """Acquire write lock before inspecting and additively migrating M6 lease columns."""
+    if engine.dialect.name == "sqlite":
+        with engine.connect() as conn:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            try:
+                _ensure_m6_lease_columns_on_conn(conn)
+                conn.exec_driver_sql("COMMIT")
+            except Exception:
+                conn.exec_driver_sql("ROLLBACK")
+                raise
+        return
+
+    with engine.begin() as conn:
+        _ensure_m6_lease_columns_on_conn(conn)

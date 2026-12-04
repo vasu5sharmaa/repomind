@@ -155,6 +155,22 @@ class Settings(BaseSettings):
     rag_max_question_chars: int = Field(default=1000, ge=50, le=4000)
     rag_max_answer_chars: int = Field(default=8000, ge=200, le=50000)
 
+    # Milestone 6: Static architecture analysis & quality/security scanning
+    analysis_enabled: bool = True
+    analysis_ruff_enabled: bool = True
+    analysis_ruff_timeout_seconds: int = Field(default=30, ge=5, le=120)
+    analysis_max_files: int = Field(default=1500, ge=1, le=2000)
+    analysis_max_file_size_bytes: int = Field(default=524_288, ge=1024, le=1_048_576)
+    analysis_max_total_source_bytes: int = Field(default=20_971_520, ge=4096, le=52_428_800)
+    analysis_max_findings: int = Field(default=500, ge=10, le=5000)
+    analysis_max_tool_output_bytes: int = Field(default=1_048_576, ge=4096, le=10_485_760)
+    analysis_hard_graph_max_nodes: int = Field(default=300, ge=10, le=1000)
+    analysis_hard_graph_max_edges: int = Field(default=800, ge=10, le=3000)
+    analysis_default_graph_max_nodes: int = Field(default=120, ge=1, le=1000)
+    analysis_default_graph_max_edges: int = Field(default=350, ge=1, le=3000)
+    analysis_lease_seconds: int = Field(default=60, ge=10, le=600)
+    analysis_heartbeat_interval_seconds: int = Field(default=15, ge=2, le=120)
+
     data_dir: Path = Field(default_factory=_default_data_dir)
     database_url: str | None = None
 
@@ -189,6 +205,60 @@ class Settings(BaseSettings):
 
         if self.rag_max_chunk_chars > self.rag_max_context_chars:
             raise ValueError("rag_max_chunk_chars must not exceed rag_max_context_chars.")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_m6_constraints(self) -> "Settings":
+        if self.analysis_max_files > self.max_file_count:
+            if "analysis_max_files" in self.model_fields_set:
+                raise ValueError("analysis_max_files must not exceed max_file_count.")
+            self.analysis_max_files = max(1, self.max_file_count)
+
+        if self.analysis_max_file_size_bytes > self.max_single_file_size_bytes:
+            if "analysis_max_file_size_bytes" in self.model_fields_set:
+                raise ValueError(
+                    "analysis_max_file_size_bytes must not exceed max_single_file_size_bytes."
+                )
+            self.analysis_max_file_size_bytes = max(1, self.max_single_file_size_bytes)
+
+        if self.analysis_max_total_source_bytes > self.max_repo_size_bytes:
+            if "analysis_max_total_source_bytes" in self.model_fields_set:
+                raise ValueError(
+                    "analysis_max_total_source_bytes must not exceed max_repo_size_bytes."
+                )
+            self.analysis_max_total_source_bytes = max(1, self.max_repo_size_bytes)
+
+        if self.analysis_max_file_size_bytes > self.analysis_max_total_source_bytes:
+            if (
+                "analysis_max_file_size_bytes" in self.model_fields_set
+                or "analysis_max_total_source_bytes" in self.model_fields_set
+            ):
+                raise ValueError(
+                    "analysis_max_file_size_bytes must not exceed analysis_max_total_source_bytes."
+                )
+            self.analysis_max_file_size_bytes = self.analysis_max_total_source_bytes
+
+        if self.analysis_default_graph_max_nodes > self.analysis_hard_graph_max_nodes:
+            raise ValueError(
+                "analysis_default_graph_max_nodes must not exceed analysis_hard_graph_max_nodes."
+            )
+
+        if self.analysis_default_graph_max_edges > self.analysis_hard_graph_max_edges:
+            raise ValueError(
+                "analysis_default_graph_max_edges must not exceed analysis_hard_graph_max_edges."
+            )
+
+        if self.analysis_heartbeat_interval_seconds >= self.analysis_lease_seconds:
+            if "analysis_heartbeat_interval_seconds" in self.model_fields_set:
+                raise ValueError(
+                    "analysis_heartbeat_interval_seconds must be strictly less than "
+                    "analysis_lease_seconds."
+                )
+            self.analysis_heartbeat_interval_seconds = max(
+                2,
+                self.analysis_lease_seconds // 3,
+            )
+
         return self
 
     @property

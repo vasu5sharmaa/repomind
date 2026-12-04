@@ -146,3 +146,38 @@ class LlmProviderError(RepoMindError):
 
     status_code = 503
     error_code = "llm_provider_unavailable"
+
+
+class RepositoryNotAnalyzedError(RepoMindError):
+    """Raised when M6 architecture or analysis results are requested before analysis runs."""
+
+    status_code = 409
+    error_code = "repository_not_analyzed"
+
+
+class AnalysisConflictError(RepoMindError):
+    """Raised when another static analysis run is already pending or running."""
+
+    status_code = 409
+    error_code = "analysis_in_progress"
+
+
+class AnalysisStaleError(RepoMindError):
+    """Raised when the active static analysis run no longer matches repository state."""
+
+    status_code = 409
+    error_code = "analysis_stale"
+
+
+class AnalysisExecutionError(RepoMindError):
+    """Raised when static analysis execution fails unexpectedly."""
+
+    status_code = 500
+    error_code = "analysis_execution_failed"
+
+
+class InvalidGraphViewError(RepoMindError):
+    """Raised when an architecture graph query violates view or bound constraints."""
+
+    status_code = 422
+    error_code = "invalid_graph_view"

@@ -195,3 +195,112 @@ Returns paginated QA sessions strictly isolated to `repository_id` (`limit` defa
 
 ### `GET /api/repositories/{repository_id}/qa/sessions/{session_id}`
 Returns repository-scoped session metadata and paginated chronological messages with persisted citations (`limit` default `50`, `1..200`; `offset` default `0`). Returns `404 qa_session_not_found` if accessed from another repository.
+
+---
+
+## Milestone 6: Architecture Visualization & Static Analysis Endpoints
+
+### Prerequisites, Lease & Lifecycle Rules
+- Repositories must have `status="completed"` ingestion (M2) and a completed M3 parse run (`status="completed"`). Unparsed repositories return `409 repository_not_parsed`.
+- `GET /architecture/graph` projects directly from persisted M3 data and works **before** running M6 analysis (attaching `finding_counts` only when a matching, non-stale active M6 analysis exists).
+- Re-analyses preserve the previous `is_active=true` run if a newer run fails or detects source/parse drift before activation; concurrent runs for the same repository return `409 analysis_in_progress`.
+- Active runs maintain database leases (`owner_token`, `heartbeat_at`, `lease_expires_at`) renewed from an independent short-lived DB session without holding open SQLite write locks. Startup recovery clears only expired leases, and final activation is atomically fenced (`status='running'`, matching `owner_token`, unexpired lease). Fencing prevents stale commits or overwriting recovered runs, though lease expiration alone cannot forcibly terminate a paused worker thread in another process until its next check.
+- **Staleness & Tool Identity:** Staleness tracks DB `RepositoryFile` fingerprint, `parse_run_id`, analyzer/scorer versions, effective M6 configuration, and trusted Ruff executable availability/version (cached by executable stat metadata to avoid startup/GET subprocess overhead; unknown tool identity marks runs stale conservatively). Runs created with `include_ruff=false` stay valid on `GET` endpoints even when Ruff is installed or upgraded.
+- **Trusted Executable & Source Revalidation:** Ruff runs only from a validated executable in the application Python environment (`Scripts/ruff.exe` or `bin/ruff`)—never `PATH`, repository directories, or `python -m ruff`—inside an isolated CWD separate from the materialized snapshot workspace. Prior to activation, RepoMind re-checks DB metadata, `local_path`, and on-disk SHA-256 hashes of analyzed snapshot files (`409 analysis_stale` on drift), subject to OS TOCTOU bounds (`O_NOFOLLOW=0` on Windows). Static findings are heuristics (potential issues, not confirmed vulnerabilities) limited to Python; non-Python files are reported as `unsupported`.
+
+---
+
+### `POST /api/repositories/{repository_id}/analysis/run`
+Runs deterministic architecture metrics, hash-verified AST quality/security analysis, optional isolated Ruff checks (`E,F,B,S`), cross-scanner deduplication, and heuristic health scoring, or reuses a valid non-stale active run when `force_reanalyze=false`.
+
+**Request Body (optional JSON):**
+```json
+{
+  "force_reanalyze": false,
+  "include_ruff": true
+}
+```
+
+**Response (`200 OK`):**
+```json
+{
+  "repository_id": "<repo-id>",
+  "analysis_run_id": "<run-id>",
+  "parse_run_id": "<parse-run-id>",
+  "status": "completed",
+  "is_active": true,
+  "is_stale": false,
+  "repo_fingerprint": "<sha256>",
+  "analyzer_version": "1.0.0",
+  "scores": {
+    "health_score": 91.25,
+    "architecture_score": 100.0,
+    "maintainability_score": 95.0,
+    "security_score": 82.5,
+    "is_complete_score": true,
+    "insufficient_evidence_reason": null,
+    "categories": [],
+    "methodology_summary": "Heuristic model v1.0.0: ..."
+  },
+  "severity_counts": {"critical": 0, "high": 1, "medium": 1, "low": 2, "info": 1, "total": 5},
+  "category_counts": {"architecture": 0, "quality": 3, "security": 2, "total": 5},
+  "coverage": {
+    "total_repo_files": 4,
+    "fully_analyzed_files": 4,
+    "partially_analyzed_files": 0,
+    "unsupported_language_files": 0,
+    "skipped_files": 0,
+    "failed_files": 0,
+    "coverage_ratio": 1.0,
+    "is_complete_coverage": true,
+    "scanner_statuses": [],
+    "truncated": false,
+    "truncation_reasons": []
+  },
+  "circular_dependency_count": 0,
+  "findings_truncated": false,
+  "analyzed_at": "2026-12-04T07:00:00Z",
+  "disclaimer": "Static analysis findings are automated heuristics generated without executing repository code..."
+}
+```
+
+**Status Codes:** `200 OK`, `404 repository_not_found`, `409 repository_not_ready` / `repository_not_parsed` / `analysis_disabled` / `analysis_in_progress` / `analysis_stale`, `500 analysis_execution_failed`.
+
+---
+
+### `GET /api/repositories/{repository_id}/architecture/graph`
+Returns a bounded, React Flow compatible graph projection derived on demand from M3 data.
+
+**Query Parameters:**
+- `view`: `file` (default) | `package` | `symbol`
+- `focus_path`: repository-relative file path or directory prefix (matched at path-component boundaries; **required** when `view="symbol"`)
+- `include_external`: `bool` (default `false`)
+- `include_cycles_only`: `bool` (default `false`)
+- `max_nodes`: `1..1000` (default `120`, capped by `analysis_hard_graph_max_nodes`)
+- `max_edges`: `1..3000` (default `350`, capped by `analysis_hard_graph_max_edges`)
+
+**Semantics:**
+- Distinguishes import edges (`internal_import`, `external_import` -> `relationship_kind="dependency"`), package aggregations (`package_dependency` -> `relationship_kind="aggregation"`, avoiding spurious cycles created solely by aggregation), and symbol hierarchy (`contains_symbol` -> `relationship_kind="containment"`).
+- `metrics` separates `full_node_count`/`full_edge_count` from `returned_node_count`/`returned_edge_count`.
+- **Status Codes:** `200 OK`, `404 repository_not_found`, `409 repository_not_parsed` / `repository_not_ready`, `422 invalid_graph_view`.
+
+---
+
+### `GET /api/repositories/{repository_id}/analysis/summary`
+Returns the active static analysis summary, nullable scores/breakdown, scanner execution statuses, coverage metrics, and dynamic `is_stale` indicator without triggering re-analysis.
+- **Status Codes:** `200 OK`, `404 repository_not_found`, `409 repository_not_analyzed` / `repository_not_ready`.
+
+---
+
+### `GET /api/repositories/{repository_id}/analysis/findings`
+Returns paginated, sanitized findings strictly isolated to the repository's active `RepositoryAnalysisRun`. Never returns raw source code or unredacted secrets.
+
+**Query Parameters:**
+- `category`: `architecture` | `quality` | `security`
+- `severity`: `critical` | `high` | `medium` | `low` | `info`
+- `source`: `architecture` | `ast_quality` | `ast_security` | `ruff`
+- `file_path`: exact repo-relative file path or safe prefix (escaped SQL prefix check)
+- `rule_id`: exact rule identifier (e.g. `SEC_SUBPROCESS_SHELL`, `B006`)
+- `limit`: `1..200` (default `50`), `offset`: `>= 0`
+
+**Status Codes:** `200 OK`, `400 repository_security_violation` (unsafe `file_path`), `404 repository_not_found`, `409 repository_not_analyzed` / `repository_not_ready`, `422 invalid_graph_view` (invalid enum filter).

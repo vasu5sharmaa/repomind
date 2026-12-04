@@ -10,6 +10,7 @@ from app.embeddings.embedder import EmbeddingProvider, get_shared_embedding_prov
 from app.embeddings.vector_store import FaissVectorStore
 from app.rag.llm_provider import LlmAnswerProvider, OllamaLlmProvider
 from app.rag.retriever import CodeRetriever, FaissRagRetriever
+from app.services.architecture_analysis_service import ArchitectureAnalysisService
 from app.services.indexing_service import SemanticIndexingService
 from app.services.ingestion_service import RepositoryIngestionService
 from app.services.parsing_service import CodeParsingService
@@ -112,3 +113,11 @@ def get_qa_service(request: Request) -> RepositoryQaService:
         retriever=get_code_retriever(request),
         llm_provider=get_llm_provider(request),
     )
+
+
+def get_architecture_analysis_service(request: Request) -> ArchitectureAnalysisService:
+    """Return configured ArchitectureAnalysisService (or test-injected instance)."""
+    custom_service = getattr(request.app.state, "architecture_analysis_service", None)
+    if custom_service is not None:
+        return custom_service
+    return ArchitectureAnalysisService(settings=request.app.state.settings)

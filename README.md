@@ -171,6 +171,10 @@ Available endpoints:
 - **Repository Hybrid RAG Q&A:** `POST http://127.0.0.1:8000/api/repositories/{repository_id}/qa`
 - **List QA Sessions:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/qa/sessions`
 - **Get QA Session History:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/qa/sessions/{session_id}`
+- **Run Static Analysis & Scoring:** `POST http://127.0.0.1:8000/api/repositories/{repository_id}/analysis/run`
+- **Architecture Graph (React Flow):** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/architecture/graph`
+- **Analysis Health Summary:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/analysis/summary`
+- **Analysis Findings (Paginated):** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/analysis/findings`
 - **Swagger UI:** `http://127.0.0.1:8000/docs`
 - **ReDoc:** `http://127.0.0.1:8000/redoc`
 
@@ -291,4 +295,44 @@ Configure via environment variables (all optional):
 - Live FAISS retrieval runs in WSL2 (Windows Smart App Control blocks unsigned `torch`/`faiss-cpu` native DLLs); pure-Python context building, extractive fallback, mocked Ollama, and stubbed QA API tests run natively on Windows.
 - Automated Milestone 5 tests verify Ollama HTTP protocol handling and failure modes using mocked `httpx.MockTransport` handlers rather than an external running Ollama daemon.
 - `rag_min_score=0.25` is a provisional dense cosine threshold and does not yet include lexical BM25 hybrid scoring.
+
+---
+
+## Architecture Visualization & Static Analysis (Milestone 6)
+
+RepoMind M6 adds deterministic, zero-execution repository architecture graph projections, static Python code-quality and potential-security checks, isolated Ruff linting, and explainable heuristic health scoring without requiring Torch, FAISS, or Ollama.
+
+### Analysis Workflow & M3 Prerequisite
+1. **Ingest (M2)** and **Parse (M3)** the target repository (`POST /api/repositories/{id}/parse`). M6 never runs arbitrary repo code or triggers parsing automatically on read.
+2. **Project Architecture Graphs On Demand** (`GET /api/repositories/{id}/architecture/graph`): directly projects M3 `RepositoryParseRun`, `CodeDependency`, `CodeSymbol`, and `RepositoryFile` records into React Flow compatible `file`, `package`, or `symbol` views (`focus_path` required for `symbol`). Non-stale active M6 severity counts are overlaid onto nodes only when a matching active run exists.
+3. **Run Static Quality & Security Analysis** (`POST /api/repositories/{id}/analysis/run`):
+   - Reserves an in-flight generation lease (`owner_token`, `heartbeat_at`, `lease_expires_at`) and renews leases periodically via an independent short-lived DB session without holding long SQLite write locks.
+   - Reuses a valid active run unless `force_reanalyze=true`, repository metadata/parse generation/config changes, or the trusted Ruff executable availability/version changes (intentional `include_ruff=false` runs stay fresh on `GET` endpoints even when Ruff is installed).
+   - Collects hash-verified (`sha256`), symlink-safe, bounded Python source snapshots (`source_snapshot.py`).
+   - Evaluates architecture metrics (`ARCH001` cycles, `ARCH002`/`ARCH003` coupling hubs), pure-Python AST quality/security rules (`QUAL_*`, `SEC_*`), and optional isolated Ruff checks (`ruff check --isolated --no-cache --select E,F,B,S --output-format json`) resolved strictly from the trusted application environment executable (`bin/ruff` or `Scripts/ruff.exe`) — **never** `PATH`, repository directories, or `python -m ruff` module fallbacks — with snapshot files materialized separately from the empty subprocess working directory (`shell=False`, sanitized env).
+   - Re-verifies repository ingestion state, `local_path`, `parse_run_id`, metadata fingerprint, and on-disk analyzed file SHA-256 hashes immediately before atomic fenced conditional activation (`status='running'`, matching `owner_token`, unexpired lease), preserving prior active results if re-analysis fails or loses lease ownership.
+
+### Supported Rules & Terminology
+- **Architecture:** `ARCH001` (cyclic SCC components), `ARCH002` (fan-out >= 10), `ARCH003` (fan-in >= 10). Isolated files are reported solely in metrics and never penalized as dead code.
+- **AST Quality:** `QUAL_COMPLEXITY` (`>= 12`/`20`), `QUAL_FUNC_LENGTH` (`>= 60`/`120`), `QUAL_NESTING_DEPTH` (`>= 5`/`7`), `QUAL_PARAM_COUNT` (`>= 7`/`10`), `QUAL_BROAD_EXCEPT`, `QUAL_MUTABLE_DEFAULT`, `QUAL_MISSING_DOCSTRING` (`info`, style advisory only).
+- **AST Security (`potential security findings`, not confirmed vulnerabilities):** `SEC_EVAL_EXEC`, `SEC_UNSAFE_PICKLE`, `SEC_SUBPROCESS_SHELL`, `SEC_SQL_INJECTION`, `SEC_HARDCODED_SECRET` (values redacted), `SEC_TLS_VERIFY_DISABLED`, `SEC_WEAK_CRYPTO`, `SEC_UNSAFE_YAML`.
+- **Isolated Ruff & AST-Only Fallback:** Runs Ruff `E,F,B,S` when enabled; if Ruff is disabled, absent from the trusted app environment, times out, hits output limits, or fails, AST + architecture scanning continues cleanly and coverage explicitly marks reduced/partial coverage (`is_complete_coverage=false`).
+
+### Explainable Heuristic Health Scoring (`health_scorer.py` v1.0.0)
+- **Weights:** Security `40%` + Maintainability `35%` + Architecture `25%` (starting score `100.0` per category).
+- **Penalties & Caps:** `critical=25.0`, `high=15.0`, `medium=7.0`, `low=2.5`, `info=0.0`, scaled by confidence (`high=1.0`, `medium=0.75`, `low=0.5`), capped at `30.0` per rule and `20.0` for cumulative `low`-severity findings per category, floored at `0.0`.
+- **Nullable Score Policy:** Missing category weights are **never renormalized**. Empty repos, unsupported-language-only repos, truncated finding collections, or incomplete scanner coverage (e.g., disabled/unavailable/failed Ruff) yield nullable affected category and overall `health_score` (`null`) instead of silent `100.0` scores.
+
+### Configuration (`REPOMIND_` prefix)
+- `REPOMIND_ANALYSIS_ENABLED=true`, `REPOMIND_ANALYSIS_RUFF_ENABLED=true`, `REPOMIND_ANALYSIS_RUFF_TIMEOUT_SECONDS=30`
+- `REPOMIND_ANALYSIS_MAX_FILES=1500`, `REPOMIND_ANALYSIS_MAX_FILE_SIZE_BYTES=524288`, `REPOMIND_ANALYSIS_MAX_TOTAL_SOURCE_BYTES=20971520`
+- `REPOMIND_ANALYSIS_MAX_FINDINGS=500`, `REPOMIND_ANALYSIS_MAX_TOOL_OUTPUT_BYTES=1048576`
+- `REPOMIND_ANALYSIS_HARD_GRAPH_MAX_NODES=300`, `REPOMIND_ANALYSIS_HARD_GRAPH_MAX_EDGES=800` (`default=120`/`350`)
+- `REPOMIND_ANALYSIS_LEASE_SECONDS=60`, `REPOMIND_ANALYSIS_HEARTBEAT_INTERVAL_SECONDS=15`
+
+### Consistency Guarantees, Concurrency & Limitations
+- **Four-Point Source Model:** M6 distinguishes (1) ingested DB metadata (`RepositoryFile`), (2) the Stage 4 hash-verified snapshot, (3) Stage 10 pre-activation DB + `local_path` + on-disk SHA-256 revalidation before commit, and (4) live filesystem state after activation. `GET` endpoints evaluate DB metadata + stat-cached Ruff identity without scanning repository disk trees.
+- **Filesystem TOCTOU Boundary:** Snapshot reading enforces repo-relative paths, parent link checks, `S_ISREG`, and `O_NOFOLLOW` where OS-supported (POSIX; Windows `O_NOFOLLOW` is `0`), plus SHA-256 verification. This materially constrains link-swap races without claiming full OS sandboxing or complete filesystem atomicity across concurrent external writers.
+- **Lease Fencing & Recovery:** Startup recovery reclaims only expired leases (never elapsed runtime alone while heartbeats keep a lease valid). Conditional activation fencing prevents stale writers from activating results or overwriting recovered runs, but lease expiration alone cannot forcibly halt an OS thread paused in another worker until it reaches its next check.
+- **Static Coverage Scope & Windows/WSL2:** Pure-Python AST checks, NetworkX graphs, SQLite persistence, and trusted-env Ruff execute natively on both Windows (`python 3.14.4`) and WSL2 (`python 3.14.4`) with zero Torch/FAISS/Ollama dependency. Static rules remain intra-file AST/syntactic heuristics (not complete vulnerability detection); non-Python languages are marked `unsupported` and excluded from quality/security scoring.
 
