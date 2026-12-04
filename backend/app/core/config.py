@@ -1,11 +1,18 @@
 """Application configuration loaded from environment variables."""
 
 import os
+from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.core.exceptions import InvalidLlmEndpointError
+
+_ALLOWED_OLLAMA_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def _is_wsl_environment() -> bool:
@@ -26,6 +33,54 @@ def _default_data_dir() -> Path:
     if _is_wsl_environment():
         return Path.home() / ".local" / "share" / "repomind" / "data"
     return Path("./data")
+
+
+def validate_local_ollama_url(
+    raw_url: str,
+    *,
+    allowed_ports: Sequence[int] = (11434,),
+) -> str:
+    """Validate and normalize a strict local loopback Ollama endpoint URL."""
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        raise InvalidLlmEndpointError("Ollama base URL must not be empty.")
+
+    candidate = raw_url.strip()
+    if "\\" in candidate or any(ord(ch) < 32 or ch.isspace() for ch in candidate):
+        raise InvalidLlmEndpointError("Ollama base URL contains invalid whitespace or characters.")
+
+    parsed = urlsplit(candidate)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"}:
+        raise InvalidLlmEndpointError("Ollama base URL must use http or https scheme.")
+
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise InvalidLlmEndpointError("Ollama base URL must not contain embedded credentials.")
+
+    if parsed.query or parsed.fragment or parsed.path not in {"", "/"}:
+        raise InvalidLlmEndpointError(
+            "Ollama base URL must not contain path segments, query parameters, or fragments."
+        )
+
+    host = (parsed.hostname or "").lower()
+    if host not in _ALLOWED_OLLAMA_HOSTS:
+        raise InvalidLlmEndpointError(
+            "Ollama base URL must use a local loopback host (localhost, 127.0.0.1, or ::1)."
+        )
+
+    try:
+        explicit_port = parsed.port
+    except ValueError as exc:
+        raise InvalidLlmEndpointError("Ollama base URL specifies an invalid port.") from exc
+
+    default_port = 443 if scheme == "https" else 80
+    effective_port = explicit_port if explicit_port is not None else default_port
+    if effective_port not in set(allowed_ports):
+        raise InvalidLlmEndpointError(
+            f"Ollama port {effective_port} is not in allowed_ports {list(allowed_ports)}."
+        )
+
+    formatted_host = f"[{host}]" if host == "::1" else host
+    return f"{scheme}://{formatted_host}:{effective_port}"
 
 
 class Settings(BaseSettings):
@@ -73,8 +128,68 @@ class Settings(BaseSettings):
     max_loaded_faiss_indexes: int = 4
     auto_index_on_search: bool = False
 
+    # Milestone 5: Repository-aware Hybrid RAG (optional local Ollama + extractive fallback)
+    ollama_enabled: bool = True
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_allowed_ports: list[int] = Field(
+        default_factory=lambda: [11434],
+        min_length=1,
+        max_length=10,
+    )
+    ollama_model: str = "qwen2.5-coder:1.5b"
+    ollama_connect_timeout_seconds: float = Field(default=1.5, gt=0.0, le=30.0)
+    ollama_read_timeout_seconds: float = Field(default=30.0, gt=0.0, le=300.0)
+    ollama_max_response_chars: int = Field(default=8000, ge=200, le=100_000)
+    ollama_num_ctx: int = Field(default=4096, ge=512, le=32768)
+    ollama_temperature: float = Field(default=0.1, ge=0.0, le=1.0)
+    ollama_follow_redirects: Literal[False] = False
+
+    rag_top_k: int = Field(default=6, ge=1, le=20)
+    # Provisional configurable cosine-similarity relevance threshold for retrieved chunks
+    rag_min_score: float = Field(default=0.25, ge=0.0, le=1.0)
+    rag_max_context_chars: int = Field(default=12000, ge=500, le=60000)
+    rag_max_chunk_chars: int = Field(default=2000, ge=200, le=10000)
+    rag_max_chunks_per_file: int = Field(default=3, ge=1, le=10)
+    rag_max_history_turns: int = Field(default=4, ge=0, le=20)
+    rag_max_history_chars: int = Field(default=2000, ge=0, le=10000)
+    rag_max_question_chars: int = Field(default=1000, ge=50, le=4000)
+    rag_max_answer_chars: int = Field(default=8000, ge=200, le=50000)
+
     data_dir: Path = Field(default_factory=_default_data_dir)
     database_url: str | None = None
+
+    @field_validator("ollama_allowed_ports")
+    @classmethod
+    def _validate_ollama_ports(cls, ports: list[int]) -> list[int]:
+        deduped: list[int] = []
+        for port in ports:
+            if isinstance(port, bool) or not (1 <= port <= 65535):
+                raise ValueError(f"Invalid Ollama TCP port: {port!r}")
+            if port not in deduped:
+                deduped.append(port)
+        return deduped
+
+    @field_validator("ollama_model")
+    @classmethod
+    def _validate_ollama_model(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped or len(stripped) > 200 or any(ch.isspace() for ch in stripped):
+            raise ValueError("ollama_model must be a non-empty model identifier without spaces.")
+        return stripped
+
+    @model_validator(mode="after")
+    def _validate_m5_constraints(self) -> "Settings":
+        try:
+            self.ollama_base_url = validate_local_ollama_url(
+                self.ollama_base_url,
+                allowed_ports=self.ollama_allowed_ports,
+            )
+        except InvalidLlmEndpointError as exc:
+            raise ValueError(exc.message) from exc
+
+        if self.rag_max_chunk_chars > self.rag_max_context_chars:
+            raise ValueError("rag_max_chunk_chars must not exceed rag_max_context_chars.")
+        return self
 
     @property
     def max_repo_size_bytes(self) -> int:

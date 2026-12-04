@@ -15,6 +15,8 @@ from app.core.logging import configure_logging
 from app.database.session import create_db_engine, create_session_factory, init_db
 from app.embeddings.embedder import EmbeddingProvider
 from app.embeddings.vector_store import FaissVectorStore
+from app.rag.llm_provider import LlmAnswerProvider
+from app.rag.retriever import CodeRetriever
 from app.services.indexing_service import recover_interrupted_index_generations
 from app.services.ingestion_service import RepositoryIngestionService
 
@@ -41,6 +43,8 @@ def create_app(
     *,
     ingestion_service: RepositoryIngestionService | None = None,
     embedding_provider: EmbeddingProvider | None = None,
+    code_retriever: CodeRetriever | None = None,
+    llm_provider: LlmAnswerProvider | None = None,
 ) -> FastAPI:
     """Create and configure a FastAPI application instance."""
     resolved_settings = settings or get_settings()
@@ -77,6 +81,10 @@ def create_app(
         application.state.ingestion_service = ingestion_service
     if embedding_provider is not None:
         application.state.embedding_provider = embedding_provider
+    if code_retriever is not None:
+        application.state.code_retriever = code_retriever
+    if llm_provider is not None:
+        application.state.llm_provider = llm_provider
 
     application.add_middleware(
         CORSMiddleware,

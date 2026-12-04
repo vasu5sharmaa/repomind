@@ -8,9 +8,12 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.embeddings.embedder import EmbeddingProvider, get_shared_embedding_provider
 from app.embeddings.vector_store import FaissVectorStore
+from app.rag.llm_provider import LlmAnswerProvider, OllamaLlmProvider
+from app.rag.retriever import CodeRetriever, FaissRagRetriever
 from app.services.indexing_service import SemanticIndexingService
 from app.services.ingestion_service import RepositoryIngestionService
 from app.services.parsing_service import CodeParsingService
+from app.services.qa_service import RepositoryQaService
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -77,4 +80,35 @@ def get_indexing_service(request: Request) -> SemanticIndexingService:
         settings=request.app.state.settings,
         embedder=get_embedding_provider(request),
         vector_store=get_vector_store(request),
+    )
+
+
+def get_code_retriever(request: Request) -> CodeRetriever:
+    """Return configured CodeRetriever (or test-injected retriever)."""
+    custom_retriever = getattr(request.app.state, "code_retriever", None)
+    if custom_retriever is not None:
+        return custom_retriever
+    return FaissRagRetriever(
+        indexing_service=get_indexing_service(request),
+        settings=request.app.state.settings,
+    )
+
+
+def get_llm_provider(request: Request) -> LlmAnswerProvider:
+    """Return optional local LlmAnswerProvider (or test-injected provider)."""
+    custom_provider = getattr(request.app.state, "llm_provider", None)
+    if custom_provider is not None:
+        return custom_provider
+    return OllamaLlmProvider(settings=request.app.state.settings)
+
+
+def get_qa_service(request: Request) -> RepositoryQaService:
+    """Return configured RepositoryQaService (or test-injected service)."""
+    custom_service = getattr(request.app.state, "qa_service", None)
+    if custom_service is not None:
+        return custom_service
+    return RepositoryQaService(
+        settings=request.app.state.settings,
+        retriever=get_code_retriever(request),
+        llm_provider=get_llm_provider(request),
     )

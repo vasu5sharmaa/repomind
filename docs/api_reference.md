@@ -155,3 +155,43 @@ Runs exact cosine similarity search against the active non-stale FAISS index wit
 - `409 Conflict`: `repository_not_indexed`, `index_stale`, or `index_corrupt`.
 - `422 Unprocessable Entity`: Blank/oversized query or `top_k` outside `1..50`.
 - `503 Service Unavailable`: `embedding_model_unavailable`.
+
+---
+
+## Repository Hybrid RAG Q&A (Milestone 5)
+
+### `POST /api/repositories/{repository_id}/qa`
+Answers natural-language codebase questions using active M4 FAISS retrieval, optional local loopback Ollama synthesis (`qwen2.5-coder:1.5b` default), deterministic grounding verification, and mandatory extractive fallback. Persists user/assistant turns atomically in a repository-scoped `QaSession`.
+
+**Request Body:**
+```json
+{
+  "question": "How are JWT tokens verified?",
+  "session_id": null,
+  "top_k": 6,
+  "use_llm": true,
+  "file_path_prefix": "src/",
+  "language": "Python",
+  "symbol_type": "function"
+}
+```
+- When `use_llm` is `false`, Ollama is never probed and the deterministic `extractive` baseline is returned immediately.
+- When `session_id` is omitted, a new repository-scoped session is created. Follow-up calls pass prior `session_id` to retain bounded recent context.
+
+**Status Codes:**
+- `200 OK`: Grounded answer (`ollama`, `extractive`, or `insufficient_evidence`) with verified `CodeChunk` citations.
+- `400 Bad Request`: Unsafe `file_path_prefix` filter.
+- `404 Not Found`: `repository_not_found`, or `qa_session_not_found` (missing or belongs to another repository).
+- `409 Conflict`: `repository_not_ready`, `repository_not_indexed`, `index_stale`, `index_corrupt`, `qa_session_conflict` (concurrent write on the same session), or `rag_retrieval_error`.
+- `422 Unprocessable Entity`: Blank/oversized question or invalid bounds.
+- `503 Service Unavailable`: `embedding_model_unavailable`.
+
+---
+
+### `GET /api/repositories/{repository_id}/qa/sessions`
+Returns paginated QA sessions strictly isolated to `repository_id` (`limit` default `20`, `1..100`; `offset` default `0`).
+
+---
+
+### `GET /api/repositories/{repository_id}/qa/sessions/{session_id}`
+Returns repository-scoped session metadata and paginated chronological messages with persisted citations (`limit` default `50`, `1..200`; `offset` default `0`). Returns `404 qa_session_not_found` if accessed from another repository.

@@ -111,3 +111,38 @@ class EmbeddingModelError(RepoMindError):
 
     status_code = 503
     error_code = "embedding_model_unavailable"
+
+
+class InvalidLlmEndpointError(RepoMindError):
+    """Raised when a configured LLM endpoint violates local-only security policies."""
+
+    status_code = 400
+    error_code = "invalid_llm_endpoint"
+
+
+class QaSessionNotFoundError(RepoMindError):
+    """Raised when a QA session ID is missing or belongs to another repository."""
+
+    status_code = 404
+    error_code = "qa_session_not_found"
+
+
+class QaSessionConflictError(RepoMindError):
+    """Raised when concurrent requests update the same QA session simultaneously."""
+
+    status_code = 409
+    error_code = "qa_session_conflict"
+
+
+class RagRetrievalError(RepoMindError):
+    """Raised when RAG retrieval or citation verification cannot proceed safely."""
+
+    status_code = 409
+    error_code = "rag_retrieval_error"
+
+
+class LlmProviderError(RepoMindError):
+    """Raised when an optional local LLM provider fails or returns invalid output."""
+
+    status_code = 503
+    error_code = "llm_provider_unavailable"

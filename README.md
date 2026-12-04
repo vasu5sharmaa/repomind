@@ -77,7 +77,7 @@ RepoMind/
 - [x] **Milestone 2:** GitHub repository ingestion, URL validation, safe file scanning, language detection, SQLite/SQLAlchemy persistence, and repository API endpoints
 - [x] **Milestone 3:** Python AST code parsing, import resolution, NetworkX SCC circular-dependency analysis, and symbols/imports/dependencies APIs
 - [x] **Milestone 4:** Code-aware AST chunking, local `all-MiniLM-L6-v2` CPU embeddings, generation-based FAISS `IndexFlatIP` persistence, and semantic search APIs
-- [ ] **Milestone 5:** Repository-aware RAG question answering
+- [x] **Milestone 5:** Repository-aware Hybrid RAG Q&A (FAISS retrieval + optional local Ollama + deterministic extractive fallback)
 - [ ] **Milestone 6:** Architecture visualization and code quality analysis
 - [ ] **Milestone 7:** React dashboard and frontend integration
 - [ ] **Milestone 8:** Testing, optimization, documentation, and Docker
@@ -168,6 +168,9 @@ Available endpoints:
 - **Build Vector Index:** `POST http://127.0.0.1:8000/api/repositories/{repository_id}/index`
 - **Index Status:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/index/status`
 - **Semantic Code Search:** `POST http://127.0.0.1:8000/api/repositories/{repository_id}/search`
+- **Repository Hybrid RAG Q&A:** `POST http://127.0.0.1:8000/api/repositories/{repository_id}/qa`
+- **List QA Sessions:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/qa/sessions`
+- **Get QA Session History:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/qa/sessions/{session_id}`
 - **Swagger UI:** `http://127.0.0.1:8000/docs`
 - **ReDoc:** `http://127.0.0.1:8000/redoc`
 
@@ -210,4 +213,82 @@ From `RepoMind/backend`:
 2. **Lazy CPU-Only `all-MiniLM-L6-v2` Embeddings:** `LocalSentenceTransformerProvider` uses a double-checked `threading.Lock()` for process-wide lazy CPU loading (`batch_size=16`, 384-dim L2-normalized vectors) without model downloads during app startup or offline unit tests.
 3. **Immutable Generation-Based FAISS `IndexFlatIP`:** Builds `index.faiss` and `manifest.json` in `data/indexes/<repo_id>/generations/<gen_id>/`, validates dimensions/counts/SHA-256 before SQLite activation, enforces single `building` and single `active` generations via SQLite unique partial indexes, recovers interrupted builds on boot, and detects stale indexes (`409 index_stale`) via `parse_run_id` + `repo_fingerprint`.
 4. **Exact Filtered Search:** Uses FAISS `IDSelectorBatch` with SQLite-resolved `vector_id`s (and exact `reconstruct` + NumPy subset dot-product fallback if unsupported) rather than approximate over-fetching.
+
+## Repository Q&A, Local Ollama & Fallback (Milestone 5)
+
+RepoMind answers natural-language codebase questions strictly from indexed repository evidence without paid APIs or external network calls:
+
+1. **Hybrid Pipeline (`FaissRagRetriever` + Optional Ollama + Extractive Fallback):**
+   - Retrieves bounded, repository- and generation-isolated `CodeChunk` evidence from the active non-stale M4 FAISS index, deduplicates identical snippets, trims overlapping line ranges without dropping unique lines, and filters below `rag_min_score` (`0.25` provisional default).
+   - If no qualifying evidence exists, returns `answer_mode: "insufficient_evidence"` with empty citations without invoking Ollama.
+   - When `use_llm=true` and `REPOMIND_OLLAMA_ENABLED=true`, probes local Ollama (`/api/tags`) and calls `/api/chat` (`qwen2.5-coder:1.5b` default). If Ollama is unavailable, disabled, timed out, missing the model, returns invalid/uncited output, or fails deterministic grounding checks, RepoMind falls back automatically to deterministic `extractive` answers.
+   - Setting `use_llm=false` skips Ollama completely (zero Ollama HTTP requests).
+2. **Privacy, Security & Grounding Model:**
+   - **Loopback-Only Enforcement:** `validate_local_ollama_url()` allows only `localhost`, `127.0.0.1`, or `::1` on explicitly configured ports (`[11434]` default) and rejects credentials, paths, queries, fragments, non-loopback hosts, redirects (`follow_redirects=False`), and environment proxy overrides (`trust_env=False`).
+   - **Untrusted Evidence Separation:** System grounding instructions and untrusted repository code stay in separate chat messages with escaped delimiters/fake `[E#]` markers.
+   - **Authoritative Backend Citations:** All `file_path`, `start_line`, `end_line`, `vector_id`, and `generation_id` fields come strictly from retrieved `CodeChunk` metadata; raw provider errors, prompts, source code, and session text are never exposed in `fallback_reason` or logs.
+   - **Repository-Scoped Sessions:** `QaSession` and `QaMessage` enforce composite foreign-key isolation to `repository_id` and atomic same-session turn persistence (`409 qa_session_conflict` on concurrent write collisions).
+
+**Optional Local Ollama Setup:**
+
+```bash
+# Run Ollama locally (separate from RepoMind backend) and pull the default lightweight model:
+ollama serve
+ollama pull qwen2.5-coder:1.5b
+```
+
+Configure via environment variables (all optional):
+- `REPOMIND_OLLAMA_ENABLED=true`
+- `REPOMIND_OLLAMA_BASE_URL=http://127.0.0.1:11434`
+- `REPOMIND_OLLAMA_MODEL=qwen2.5-coder:1.5b`
+- `REPOMIND_RAG_MIN_SCORE=0.25` (provisional relevance threshold)
+- `REPOMIND_RAG_TOP_K=6`, `REPOMIND_RAG_MAX_CONTEXT_CHARS=12000`, `REPOMIND_RAG_MAX_HISTORY_TURNS=4`
+
+**Example Request & Response (`POST /api/repositories/{repository_id}/qa`):**
+
+```json
+{
+  "question": "How are JWT tokens verified?",
+  "top_k": 6,
+  "use_llm": true
+}
+```
+
+```json
+{
+  "repository_id": "<repo-id>",
+  "session_id": "<session-id>",
+  "generation_id": "<gen-id>",
+  "turn_index": 1,
+  "question": "How are JWT tokens verified?",
+  "answer": "Extractive Answer (deterministic non-LLM fallback; reason=ollama_unavailable): ...",
+  "answer_mode": "extractive",
+  "used_llm": false,
+  "model_name": null,
+  "fallback_reason": "ollama_unavailable",
+  "insufficient_evidence": false,
+  "max_relevance_score": 0.8812,
+  "citations": [
+    {
+      "evidence_id": "E1",
+      "vector_id": 0,
+      "generation_id": "<gen-id>",
+      "file_path": "src/auth.py",
+      "language": "Python",
+      "symbol_name": "verify_jwt",
+      "symbol_type": "function",
+      "start_line": 1,
+      "end_line": 4,
+      "score": 0.8812,
+      "snippet": "def verify_jwt(token: str) -> bool: ..."
+    }
+  ],
+  "created_at": "2026-12-04T06:00:00Z"
+}
+```
+
+**Known Limitations:**
+- Live FAISS retrieval runs in WSL2 (Windows Smart App Control blocks unsigned `torch`/`faiss-cpu` native DLLs); pure-Python context building, extractive fallback, mocked Ollama, and stubbed QA API tests run natively on Windows.
+- Automated Milestone 5 tests verify Ollama HTTP protocol handling and failure modes using mocked `httpx.MockTransport` handlers rather than an external running Ollama daemon.
+- `rag_min_score=0.25` is a provisional dense cosine threshold and does not yet include lexical BM25 hybrid scoring.
 
