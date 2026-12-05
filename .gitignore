@@ -52,6 +52,10 @@ frontend/dist/
 frontend/.vite/
 npm-debug.log*
 
+# Include frontend application source
+!frontend/src/lib/
+!frontend/src/lib/**
+
 # IDEs & OS
 .vscode/
 .idea/
