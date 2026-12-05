@@ -220,6 +220,69 @@ def test_parse_endpoints_return_404_for_unknown_repository(test_settings: Settin
     app = create_app(settings=test_settings)
     with TestClient(app) as client:
         assert client.post("/api/repositories/missing/parse").status_code == 404
+        assert client.get("/api/repositories/missing/parse/status").status_code == 404
         assert client.get("/api/repositories/missing/symbols").status_code == 404
         assert client.get("/api/repositories/missing/imports").status_code == 404
         assert client.get("/api/repositories/missing/dependencies").status_code == 404
+
+
+def test_parse_status_reports_not_parsed_completed_and_failed_without_mutating(
+    tmp_path: Path,
+) -> None:
+    """GET /parse/status never triggers lazy parsing and reflects persisted parse runs."""
+    from app.models.code_analysis import RepositoryParseRun
+
+    settings = Settings(
+        environment="test",
+        data_dir=tmp_path / "data",
+        auto_parse_on_read=True,
+    )
+    ingest_service = RepositoryIngestionService(
+        settings=settings,
+        fetcher=StubParseApiFetcher(),
+    )
+    app = create_app(settings=settings, ingestion_service=ingest_service)
+
+    with TestClient(app) as client:
+        analyze_resp = client.post(
+            "/api/repositories/analyze",
+            json={"url": "https://github.com/octocat/python-status-demo"},
+        )
+        assert analyze_resp.status_code == 201
+        repo_id = analyze_resp.json()["id"]
+
+        # Read-only status must stay not_parsed even when auto_parse_on_read=True
+        pre_status = client.get(f"/api/repositories/{repo_id}/parse/status")
+        assert pre_status.status_code == 200
+        pre_data = pre_status.json()
+        assert pre_data["status"] == "not_parsed"
+        assert pre_data["parse_run_id"] is None
+        assert pre_data["total_symbols"] == 0
+
+        # Explicit POST /parse transitions status to completed
+        parse_resp = client.post(f"/api/repositories/{repo_id}/parse")
+        assert parse_resp.status_code == 200
+        parse_data = parse_resp.json()
+
+        completed_status = client.get(f"/api/repositories/{repo_id}/parse/status")
+        assert completed_status.status_code == 200
+        comp_data = completed_status.json()
+        assert comp_data["status"] == "completed"
+        assert comp_data["parse_run_id"] == parse_data["parse_run_id"]
+        assert comp_data["parsed_files_count"] == parse_data["parsed_files_count"]
+        assert comp_data["total_symbols"] == parse_data["total_symbols"]
+        assert comp_data["circular_cycles_count"] == parse_data["circular_cycles_count"]
+        assert comp_data["parsed_at"] is not None
+
+        # Persisted failed parse run surfaces failed state cleanly
+        with app.state.session_factory() as db:
+            run = db.get(RepositoryParseRun, parse_data["parse_run_id"])
+            assert run is not None
+            run.status = "failed"
+            run.error_message = "Synthetic parse failure"
+            db.commit()
+
+        failed_status = client.get(f"/api/repositories/{repo_id}/parse/status")
+        assert failed_status.status_code == 200
+        assert failed_status.json()["status"] == "failed"
+        assert failed_status.json()["error_message"] == "Synthetic parse failure"

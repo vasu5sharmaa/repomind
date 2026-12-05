@@ -39,7 +39,6 @@ export const WORKSPACE_NAV_ITEMS: ReadonlyArray<WorkspaceNavItem> = [
     label: 'Explorer',
     description: 'Interactive directory tree, file filter, and syntax-highlighted viewer',
     icon: FolderTree,
-    milestone: 'M7.2',
     buildPath: (repositoryId) =>
       repositoryId
         ? `/repos/${encodeURIComponent(repositoryId)}/explorer`
@@ -50,7 +49,7 @@ export const WORKSPACE_NAV_ITEMS: ReadonlyArray<WorkspaceNavItem> = [
     label: 'Search',
     description: 'Semantic code search backed by FAISS and symbol metadata',
     icon: Search,
-    milestone: 'M7.2',
+    milestone: 'M7.3',
     buildPath: (repositoryId) =>
       repositoryId
         ? `/repos/${encodeURIComponent(repositoryId)}/search`

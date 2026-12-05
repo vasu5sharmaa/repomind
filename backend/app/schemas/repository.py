@@ -102,3 +102,16 @@ class RepositoryStructureResponse(BaseModel):
     total_files: int
     total_size_bytes: int
     structure: dict[str, Any]
+
+
+class RepositoryFileContentResponse(BaseModel):
+    """Read-only source content payload for a single verified scanned file."""
+
+    repository_id: str
+    file_path: str
+    language: str | None
+    size_bytes: int
+    line_count: int
+    sha256: str
+    content: str
+    truncated: bool = False

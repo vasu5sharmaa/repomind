@@ -23,8 +23,8 @@ export function Header({
   onOpenMobileMenu,
 }: HeaderProps) {
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border-subtle bg-canvas/90 px-4 backdrop-blur-md sm:px-6">
-      <div className="flex min-w-0 items-center gap-3">
+    <header className="sticky top-0 z-30 flex min-h-[4rem] items-center justify-between gap-2 border-b border-border-subtle bg-canvas/90 px-3 py-2 backdrop-blur-md sm:h-16 sm:gap-3 sm:px-6 sm:py-0">
+      <div className="flex min-w-0 items-center gap-2 sm:gap-3">
         <button
           type="button"
           onClick={onOpenMobileMenu}
@@ -53,10 +53,11 @@ export function Header({
         {hasRepository ? (
           <Link
             to="/"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-strong bg-elevated px-3 text-xs font-medium text-ink transition-colors hover:bg-slate-800"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border-strong bg-elevated px-2.5 text-xs font-medium text-ink transition-colors hover:bg-slate-800 sm:px-3"
           >
             <PlusCircle className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
-            <span>New Analysis</span>
+            <span className="hidden sm:inline">New Analysis</span>
+            <span className="sm:hidden">New</span>
           </Link>
         ) : null}
       </div>

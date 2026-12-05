@@ -181,3 +181,24 @@ class InvalidGraphViewError(RepoMindError):
 
     status_code = 422
     error_code = "invalid_graph_view"
+
+
+class RepositoryFileNotFoundError(RepoMindError):
+    """Raised when a requested file does not exist in the repository's scanned inventory."""
+
+    status_code = 404
+    error_code = "repository_file_not_found"
+
+
+class SourceFileStaleError(RepoMindError):
+    """Raised when on-disk file content no longer matches the recorded scanned SHA-256."""
+
+    status_code = 409
+    error_code = "source_file_stale"
+
+
+class UnsupportedSourceFileError(RepoMindError):
+    """Raised when a file is binary, contains NUL bytes, or is not valid UTF-8 text."""
+
+    status_code = 422
+    error_code = "unsupported_source_file"

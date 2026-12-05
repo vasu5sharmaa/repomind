@@ -78,8 +78,8 @@ RepoMind/
 - [x] **Milestone 3:** Python AST code parsing, import resolution, NetworkX SCC circular-dependency analysis, and symbols/imports/dependencies APIs
 - [x] **Milestone 4:** Code-aware AST chunking, local `all-MiniLM-L6-v2` CPU embeddings, generation-based FAISS `IndexFlatIP` persistence, and semantic search APIs
 - [x] **Milestone 5:** Repository-aware Hybrid RAG Q&A (FAISS retrieval + optional local Ollama + deterministic extractive fallback)
-- [ ] **Milestone 6:** Architecture visualization and code quality analysis
-- [ ] **Milestone 7:** React dashboard and frontend integration
+- [x] **Milestone 6:** Architecture visualization and code quality analysis
+- [ ] **Milestone 7:** React dashboard and frontend integration *(M7.1 foundation and M7.2 Explorer + analysis pipeline complete; M7.3–M7.4 upcoming)*
 - [ ] **Milestone 8:** Testing, optimization, documentation, and Docker
 
 ---
@@ -161,7 +161,9 @@ Available endpoints:
 - **Repository Summary:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}`
 - **Repository Files:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/files`
 - **Repository Structure:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/structure`
+- **Read-Only Source Content (M7.2):** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/content?path=...`
 - **Parse Repository Code:** `POST http://127.0.0.1:8000/api/repositories/{repository_id}/parse`
+- **Parsing Status (M7.2):** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/parse/status`
 - **Extracted Symbols:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/symbols`
 - **Extracted Imports:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/imports`
 - **Dependency Graph & Cycles:** `GET http://127.0.0.1:8000/api/repositories/{repository_id}/dependencies`
@@ -188,6 +190,18 @@ From `RepoMind/backend`:
 .\.venv\Scripts\python.exe -m pytest
 .\.venv\Scripts\python.exe -m ruff check app tests
 ```
+
+- **WSL2 Full-Featured ML Backend:** For FAISS vector indexing (`POST /index`), run the backend from the WSL2 CPU environment (`/home/uservasu/.venvs/repomind-phase0` or `~/.venvs/repomind`, separate Linux `REPOMIND_DATA_DIR` rather than sharing Windows SQLite/workspaces).
+
+### 4. Run React Dashboard Frontend (`RepoMind/frontend`)
+
+```powershell
+cd frontend
+npm.cmd install
+npm.cmd run dev
+```
+
+Serves on `http://127.0.0.1:5173` and proxies `/api/*` requests directly to `http://127.0.0.1:8000`. Note: Windows `package.json` maps `rollup` to `@rollup/wasm-node` via npm `overrides` so Vite and Vitest execute cleanly without unsigned native addon blocks.
 
 ---
 

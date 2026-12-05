@@ -15,6 +15,7 @@ from app.services.indexing_service import SemanticIndexingService
 from app.services.ingestion_service import RepositoryIngestionService
 from app.services.parsing_service import CodeParsingService
 from app.services.qa_service import RepositoryQaService
+from app.services.source_content_service import SourceContentService
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -121,3 +122,11 @@ def get_architecture_analysis_service(request: Request) -> ArchitectureAnalysisS
     if custom_service is not None:
         return custom_service
     return ArchitectureAnalysisService(settings=request.app.state.settings)
+
+
+def get_source_content_service(request: Request) -> SourceContentService:
+    """Return configured SourceContentService (or test-injected instance)."""
+    custom_service = getattr(request.app.state, "source_content_service", None)
+    if custom_service is not None:
+        return custom_service
+    return SourceContentService(settings=request.app.state.settings)

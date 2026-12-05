@@ -322,6 +322,19 @@ class CodeParsingService:
         )
         return parse_run, parsed_file_rows
 
+    def get_parse_status(
+        self,
+        db: Session,
+        repository_id: str,
+    ) -> RepositoryParseRun | None:
+        """Inspect persisted parse run metadata without triggering parsing."""
+        repository = db.get(Repository, repository_id)
+        if repository is None:
+            raise RepositoryNotFoundError(f"Repository '{repository_id}' was not found.")
+        return db.scalar(
+            select(RepositoryParseRun).where(RepositoryParseRun.repository_id == repository_id)
+        )
+
     def require_parsed_run(self, db: Session, repository_id: str) -> RepositoryParseRun:
         """Return completed parse run or raise RepositoryNotParsedError (lazy off by default)."""
         self._get_completed_repository(db, repository_id)

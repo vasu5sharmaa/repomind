@@ -5,17 +5,19 @@ import json
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import get_db, get_ingestion_service
+from app.api.dependencies import get_db, get_ingestion_service, get_source_content_service
 from app.models.repository import Repository
 from app.schemas.repository import (
     AnalyzeRepositoryRequest,
     LanguageStats,
     RepositoryDetailResponse,
+    RepositoryFileContentResponse,
     RepositoryFileItem,
     RepositoryFilesResponse,
     RepositoryStructureResponse,
 )
 from app.services.ingestion_service import RepositoryIngestionService
+from app.services.source_content_service import SourceContentService
 
 router = APIRouter(prefix="/repositories", tags=["Repositories"])
 
@@ -162,3 +164,23 @@ def get_repository_structure(
         total_size_bytes=repository.total_size_bytes,
         structure=json.loads(repository.structure_json or "{}"),
     )
+
+
+@router.get(
+    "/{repository_id}/content",
+    response_model=RepositoryFileContentResponse,
+    summary="Get verified read-only source file content",
+)
+def get_repository_file_content(
+    repository_id: str,
+    path: str = Query(
+        ...,
+        min_length=1,
+        max_length=1024,
+        description="Repository-relative POSIX path of a previously scanned file.",
+    ),
+    db: Session = Depends(get_db),  # noqa: B008
+    service: SourceContentService = Depends(get_source_content_service),  # noqa: B008
+) -> RepositoryFileContentResponse:
+    """Return bounded, hash-verified UTF-8 content for a scanned repository file."""
+    return service.read_repository_file_content(db, repository_id, path)

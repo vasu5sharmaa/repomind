@@ -11,8 +11,9 @@ import {
   ShieldOff,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
+import { AnalysisPipeline } from '../components/repository/AnalysisPipeline';
 import { RepositoryUrlForm } from '../components/repository/RepositoryUrlForm';
 import { Badge } from '../components/ui/Badge';
 import { Card, CardHeader } from '../components/ui/Card';
@@ -141,7 +142,7 @@ export function OverviewPage() {
                 </p>
                 <p className="mx-auto mt-1 max-w-md text-xs text-ink-muted">
                   Enter any public <span className="font-mono text-ink">https://github.com/owner/repo</span>{' '}
-                  URL above to view indexed files, lines of code, language share, and
+                  URL above to view scanned files, lines of code, language share, and
                   important manifests.
                 </p>
               </div>
@@ -220,7 +221,7 @@ export function OverviewPage() {
                   </h1>
                   <Badge
                     variant={
-                      repository.status === 'ready' || repository.status === 'parsed'
+                      repository.status === 'completed' || repository.status === 'ready'
                         ? 'success'
                         : repository.status === 'failed'
                           ? 'danger'
@@ -253,17 +254,27 @@ export function OverviewPage() {
                 </div>
               </div>
 
-              {safeRepoUrl ? (
-                <a
-                  href={safeRepoUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border-strong bg-elevated px-3 text-xs font-medium text-ink transition-colors hover:bg-slate-800"
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <Link
+                  to={`/repos/${encodeURIComponent(repository.id)}/explorer`}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-violet-500/60 bg-violet-600 px-3 text-xs font-medium text-white transition-colors hover:bg-violet-500"
                 >
-                  <span>View on GitHub</span>
-                  <ExternalLink className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
-                </a>
-              ) : null}
+                  <FolderTree className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Open Explorer</span>
+                </Link>
+
+                {safeRepoUrl ? (
+                  <a
+                    href={safeRepoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border-strong bg-elevated px-3 text-xs font-medium text-ink transition-colors hover:bg-slate-800"
+                  >
+                    <span>GitHub</span>
+                    <ExternalLink className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+                  </a>
+                ) : null}
+              </div>
             </div>
 
             {repository.error_message ? (
@@ -278,52 +289,54 @@ export function OverviewPage() {
           </Card>
 
           <section aria-label="Repository summary metrics">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <Card padding="md">
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+              <Card padding="sm">
                 <div className="flex items-center justify-between text-ink-subtle">
-                  <span className="text-xs font-medium">Indexed Files</span>
+                  <span className="text-xs font-medium">Scanned Files</span>
                   <Files className="h-4 w-4 text-violet-300" aria-hidden="true" />
                 </div>
-                <p className="mt-2 text-2xl font-semibold tracking-tight text-ink">
+                <p className="mt-1.5 text-xl font-semibold tracking-tight text-ink sm:text-2xl">
                   {formatNumber(repository.total_files)}
                 </p>
-                <p className="mt-1 text-xs text-ink-muted">Eligible source & text files</p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">Eligible scanned files</p>
               </Card>
 
-              <Card padding="md">
+              <Card padding="sm">
                 <div className="flex items-center justify-between text-ink-subtle">
                   <span className="text-xs font-medium">Total Lines</span>
                   <FileCode2 className="h-4 w-4 text-cyan-300" aria-hidden="true" />
                 </div>
-                <p className="mt-2 text-2xl font-semibold tracking-tight text-ink">
+                <p className="mt-1.5 text-xl font-semibold tracking-tight text-ink sm:text-2xl">
                   {formatNumber(repository.total_lines)}
                 </p>
-                <p className="mt-1 text-xs text-ink-muted">Scanned line count</p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">Scanned line count</p>
               </Card>
 
-              <Card padding="md">
+              <Card padding="sm">
                 <div className="flex items-center justify-between text-ink-subtle">
-                  <span className="text-xs font-medium">Indexed Size</span>
+                  <span className="text-xs font-medium">Scanned Size</span>
                   <HardDrive className="h-4 w-4 text-emerald-300" aria-hidden="true" />
                 </div>
-                <p className="mt-2 text-2xl font-semibold tracking-tight text-ink">
+                <p className="mt-1.5 text-xl font-semibold tracking-tight text-ink sm:text-2xl">
                   {formatBytes(repository.total_size_bytes)}
                 </p>
-                <p className="mt-1 text-xs text-ink-muted">Within 50 MB workspace cap</p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">Within 50 MB workspace cap</p>
               </Card>
 
-              <Card padding="md">
+              <Card padding="sm">
                 <div className="flex items-center justify-between text-ink-subtle">
                   <span className="text-xs font-medium">Excluded Files</span>
                   <ShieldOff className="h-4 w-4 text-amber-300" aria-hidden="true" />
                 </div>
-                <p className="mt-2 text-2xl font-semibold tracking-tight text-ink">
+                <p className="mt-1.5 text-xl font-semibold tracking-tight text-ink sm:text-2xl">
                   {formatNumber(repository.excluded_files_count)}
                 </p>
-                <p className="mt-1 text-xs text-ink-muted">Secrets, binaries, or oversized</p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">Secrets, binaries, or oversized</p>
               </Card>
             </div>
           </section>
+
+          <AnalysisPipeline repository={repository} />
 
           <div className="space-y-4">
             <Tabs
@@ -338,7 +351,7 @@ export function OverviewPage() {
                 },
                 {
                   id: 'files',
-                  label: 'Indexed Files Preview',
+                  label: 'Scanned Files Preview',
                   badge: formatNumber(repository.total_files),
                 },
                 {
@@ -353,12 +366,12 @@ export function OverviewPage() {
                 <Card className="lg:col-span-2">
                   <CardHeader
                     title="Language Breakdown"
-                    description="Calculated from indexed repository files."
+                    description="Calculated from scanned repository files."
                   />
 
                   {sortedLanguages.length === 0 ? (
                     <p className="mt-4 text-xs text-ink-muted">
-                      No recognized programming languages were detected in the indexed files.
+                      No recognized programming languages were detected in the scanned files.
                     </p>
                   ) : (
                     <div className="mt-4 space-y-4">
@@ -433,7 +446,7 @@ export function OverviewPage() {
                   <Card>
                     <CardHeader
                       title="Important Files"
-                      description="Entrypoints, manifests, and key configs."
+                      description="Entrypoints, manifests, and key configs. Click to open in Explorer."
                     />
                     {repository.important_files.length === 0 ? (
                       <p className="mt-4 text-xs text-ink-muted">
@@ -442,11 +455,13 @@ export function OverviewPage() {
                     ) : (
                       <ul className="mt-4 space-y-1.5">
                         {repository.important_files.map((filePath) => (
-                          <li
-                            key={filePath}
-                            className="break-all rounded-md border border-border-subtle bg-canvas/60 px-2.5 py-1.5 font-mono text-xs text-ink"
-                          >
-                            {filePath}
+                          <li key={filePath}>
+                            <Link
+                              to={`/repos/${encodeURIComponent(repository.id)}/explorer?file=${encodeURIComponent(filePath)}`}
+                              className="block break-all rounded-md border border-border-subtle bg-canvas/60 px-2.5 py-1.5 font-mono text-xs text-cyan-200 transition-colors hover:border-violet-500/40 hover:bg-elevated"
+                            >
+                              {filePath}
+                            </Link>
                           </li>
                         ))}
                       </ul>
@@ -485,8 +500,8 @@ export function OverviewPage() {
             {activeTab === 'files' ? (
               <Card>
                 <CardHeader
-                  title="Indexed Files Sample"
-                  description="First 20 indexed files returned by GET /api/repositories/{id}/files. Full tree & code viewer arrive in M7.2."
+                  title="Scanned Files Sample"
+                  description="First 20 scanned files returned by GET /api/repositories/{id}/files. Click any path to inspect source code."
                 />
                 {filesQuery.isLoading ? (
                   <div className="mt-4 space-y-2">
@@ -517,7 +532,12 @@ export function OverviewPage() {
                         {filesQuery.data.files.map((file) => (
                           <tr key={file.path}>
                             <td className="break-all py-2 pr-3 font-mono text-ink">
-                              {file.path}
+                              <Link
+                                to={`/repos/${encodeURIComponent(repository.id)}/explorer?file=${encodeURIComponent(file.path)}`}
+                                className="text-cyan-200 hover:underline"
+                              >
+                                {file.path}
+                              </Link>
                             </td>
                             <td className="py-2 px-3 text-ink-muted">
                               {file.language ?? '—'}
@@ -534,7 +554,7 @@ export function OverviewPage() {
                     </table>
                   </div>
                 ) : (
-                  <p className="mt-4 text-xs text-ink-muted">No indexed files found.</p>
+                  <p className="mt-4 text-xs text-ink-muted">No scanned files found.</p>
                 )}
               </Card>
             ) : null}
@@ -543,7 +563,7 @@ export function OverviewPage() {
               <Card>
                 <CardHeader
                   title="Top-Level Directory Structure"
-                  description="Root entries from GET /api/repositories/{id}/structure. Full interactive explorer arrives in M7.2."
+                  description="Root entries from GET /api/repositories/{id}/structure."
                 />
                 {structureQuery.isLoading ? (
                   <div className="mt-4 space-y-2">

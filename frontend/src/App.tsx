@@ -2,6 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { createAppQueryClient } from './lib/queryClient';
+import { ExplorerPage } from './pages/ExplorerPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { PlaceholderFeaturePage } from './pages/PlaceholderFeaturePage';
@@ -11,10 +12,7 @@ export function AppRoutes() {
     <Routes>
       <Route path="/" element={<OverviewPage />} />
       <Route path="/repos/:repositoryId" element={<OverviewPage />} />
-      <Route
-        path="/repos/:repositoryId/explorer"
-        element={<PlaceholderFeaturePage section="explorer" />}
-      />
+      <Route path="/repos/:repositoryId/explorer" element={<ExplorerPage />} />
       <Route
         path="/repos/:repositoryId/search"
         element={<PlaceholderFeaturePage section="search" />}
@@ -31,7 +29,7 @@ export function AppRoutes() {
         path="/repos/:repositoryId/security"
         element={<PlaceholderFeaturePage section="security" />}
       />
-      <Route path="/explorer" element={<PlaceholderFeaturePage section="explorer" />} />
+      <Route path="/explorer" element={<ExplorerPage />} />
       <Route path="/search" element={<PlaceholderFeaturePage section="search" />} />
       <Route path="/qa" element={<PlaceholderFeaturePage section="qa" />} />
       <Route

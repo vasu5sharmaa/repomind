@@ -110,6 +110,7 @@ class Settings(BaseSettings):
     max_repo_size_mb: int = 50
     max_file_count: int = 2000
     max_single_file_size_bytes: int = 1_048_576  # 1 MB
+    max_source_content_bytes: int = Field(default=524_288, ge=1024, le=1_048_576)
     max_request_body_bytes: int = 1_048_576  # 1 MiB
     github_request_timeout_seconds: float = 15.0
     git_clone_timeout_seconds: int = 90
@@ -258,6 +259,13 @@ class Settings(BaseSettings):
                 2,
                 self.analysis_lease_seconds // 3,
             )
+
+        if self.max_source_content_bytes > self.max_single_file_size_bytes:
+            if "max_source_content_bytes" in self.model_fields_set:
+                raise ValueError(
+                    "max_source_content_bytes must not exceed max_single_file_size_bytes."
+                )
+            self.max_source_content_bytes = max(1, self.max_single_file_size_bytes)
 
         return self
 

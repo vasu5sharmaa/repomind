@@ -140,10 +140,16 @@ describe('OverviewPage, Placeholders, Mobile Nav, and 404', () => {
     expect(within(metricsRegion).getByText('42')).toBeInTheDocument();
     expect(within(metricsRegion).getByText('3,210')).toBeInTheDocument();
     expect(within(metricsRegion).getByText('100 KB')).toBeInTheDocument();
-    expect(screen.getByText('backend/pyproject.toml')).toBeInTheDocument();
+    expect(within(metricsRegion).getByText('Scanned Files')).toBeInTheDocument();
+    expect(within(metricsRegion).getByText('Scanned Size')).toBeInTheDocument();
+    const importantLink = screen.getByRole('link', { name: 'backend/pyproject.toml' });
+    expect(importantLink).toHaveAttribute(
+      'href',
+      '/repos/repo-xyz/explorer?file=backend%2Fpyproject.toml',
+    );
     expect(screen.getByText('TypeScript')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('tab', { name: /indexed files preview/i }));
+    await user.click(screen.getByRole('tab', { name: /scanned files preview/i }));
     await waitFor(() => {
       expect(screen.getByText('frontend/src/App.tsx')).toBeInTheDocument();
     });

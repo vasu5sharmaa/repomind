@@ -42,6 +42,23 @@ class ParseRepositoryResponse(BaseModel):
     file_results: list[ParsedFileSummary] = Field(default_factory=list)
 
 
+class ParseStatusResponse(BaseModel):
+    """Read-only status summary returned by GET /api/repositories/{repository_id}/parse/status."""
+
+    repository_id: str
+    status: str  # not_parsed | completed | failed
+    parse_run_id: str | None = None
+    parsed_files_count: int = 0
+    failed_files_count: int = 0
+    skipped_files_count: int = 0
+    unsupported_files_count: int = 0
+    total_symbols: int = 0
+    total_dependencies: int = 0
+    circular_cycles_count: int = 0
+    parsed_at: datetime | None = None
+    error_message: str | None = None
+
+
 class SymbolArgumentSchema(BaseModel):
     """Function or method parameter details."""
 

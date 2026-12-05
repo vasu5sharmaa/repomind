@@ -468,11 +468,14 @@ def _compute_nesting_depth(stmts: Sequence[ast.stmt], current_depth: int = 0) ->
                 max_depth = max(max_depth, _compute_nesting_depth(stmt.orelse, current_depth))
             elif stmt.orelse:
                 max_depth = max(max_depth, _compute_nesting_depth(stmt.orelse, branch_depth))
-        elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith)):
+        elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
             inner = current_depth + 1
             max_depth = max(max_depth, _compute_nesting_depth(stmt.body, inner))
             if stmt.orelse:
                 max_depth = max(max_depth, _compute_nesting_depth(stmt.orelse, inner))
+        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            inner = current_depth + 1
+            max_depth = max(max_depth, _compute_nesting_depth(stmt.body, inner))
         elif isinstance(stmt, ast.Try):
             inner = current_depth + 1
             max_depth = max(max_depth, _compute_nesting_depth(stmt.body, inner))

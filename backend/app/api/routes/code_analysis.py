@@ -13,6 +13,7 @@ from app.schemas.code_analysis import (
     ParsedFileSummary,
     ParseRepositoryRequest,
     ParseRepositoryResponse,
+    ParseStatusResponse,
     RepositoryDependenciesResponse,
     RepositoryImportsResponse,
     RepositorySymbolsResponse,
@@ -70,6 +71,38 @@ def parse_repository(
             )
             for item in parsed_files
         ],
+    )
+
+
+@router.get(
+    "/{repository_id}/parse/status",
+    response_model=ParseStatusResponse,
+    summary="Get read-only code parsing status",
+)
+def get_parse_status(
+    repository_id: str,
+    db: Session = Depends(get_db),  # noqa: B008
+    service: CodeParsingService = Depends(get_parsing_service),  # noqa: B008
+) -> ParseStatusResponse:
+    """Return persisted M3 parse-run status and counts without triggering parsing."""
+    parse_run = service.get_parse_status(db, repository_id)
+    if parse_run is None:
+        return ParseStatusResponse(repository_id=repository_id, status="not_parsed")
+
+    cycles = json.loads(parse_run.circular_cycles_json or "[]")
+    return ParseStatusResponse(
+        repository_id=repository_id,
+        status=parse_run.status,
+        parse_run_id=parse_run.id,
+        parsed_files_count=parse_run.parsed_files_count,
+        failed_files_count=parse_run.failed_files_count,
+        skipped_files_count=parse_run.skipped_files_count,
+        unsupported_files_count=parse_run.unsupported_files_count,
+        total_symbols=parse_run.total_symbols,
+        total_dependencies=parse_run.total_dependencies,
+        circular_cycles_count=len(cycles),
+        parsed_at=parse_run.parsed_at,
+        error_message=parse_run.error_message,
     )
 
 

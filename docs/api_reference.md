@@ -58,6 +58,36 @@ Returns the nested directory tree of safe scanned files.
 
 ---
 
+### `GET /api/repositories/{repository_id}/content`
+*(Milestone 7.2 — Phase 1)* Returns bounded, hash-verified, read-only UTF-8 text content for a single file present in the repository's scanned `RepositoryFile` table (`truncated` is always `false`; partial reads are not supported). Never executes repository code or exposes local filesystem paths.
+
+**Query Parameters:**
+- `path` (required, `1..1024`): Strict repository-relative POSIX path (e.g., `src/app/main.py`). Rejects empty paths, leading `/`, Windows drive letters, colons/alternate data streams, backslashes, NUL/control bytes, `.` / `..` segments, trailing dots or spaces, Windows reserved device names (bare or with extensions/superscripts, so otherwise valid POSIX filenames matching reserved device basenames are intentionally unavailable through the portable source viewer), excluded directories/secrets, and symlink or junction/reparse-point escapes.
+
+**Response (`200 OK`):**
+```json
+{
+  "repository_id": "<repo-id>",
+  "file_path": "src/api.py",
+  "language": "Python",
+  "size_bytes": 54,
+  "line_count": 2,
+  "sha256": "<sha256-hex>",
+  "content": "from fastapi import APIRouter\nrouter = APIRouter()\n",
+  "truncated": false
+}
+```
+
+**Status Codes:**
+- `200 OK`: Verified UTF-8 source content (`application/json`).
+- `400 Bad Request` (`repository_security_violation`): Traversal, Windows drive/backslash, symlink/junction/reparse escape, non-regular file, identity drift, or excluded secret path.
+- `404 Not Found`: `repository_not_found` or `repository_file_not_found` (missing/unscanned/cross-repository/deleted file).
+- `409 Conflict`: `repository_not_ready`, `workspace_unavailable`, or `source_file_stale` (on-disk SHA-256 differs from scanned `RepositoryFile.sha256`).
+- `413 Payload Too Large` (`repository_limit_exceeded`): File exceeds `max_source_content_bytes` (default `524,288` bytes).
+- `422 Unprocessable Entity`: Missing/empty `path` query validation error, or `unsupported_source_file` (binary extension, NUL bytes, or invalid UTF-8).
+
+---
+
 ## Code Parsing & Dependencies (Milestone 3)
 
 ### `POST /api/repositories/{repository_id}/parse`
@@ -76,6 +106,11 @@ Statically parses supported source files (Python AST in Milestone 3; never execu
 - `200 OK`: Parsing completed or reused.
 - `404 Not Found`: Repository ID not found.
 - `409 Conflict`: Repository ingestion is not completed or local workspace is unavailable.
+
+---
+
+### `GET /api/repositories/{repository_id}/parse/status`
+Returns read-only M3 parsing readiness (`not_parsed`, `completed`, `failed`), `parse_run_id`, parsed/failed/skipped/unsupported file counts, symbol/dependency/cycle counts, `parsed_at`, and `error_message` without triggering parsing (`404` if repository does not exist).
 
 ---
 

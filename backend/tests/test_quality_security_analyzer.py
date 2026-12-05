@@ -270,3 +270,28 @@ def test_ast_lexical_scope_shadowing_reassignment_and_ambiguity(tmp_path: Path) 
     assert sec_findings[0].rule_id == "SEC_UNSAFE_PICKLE"
     assert sec_findings[0].confidence == "low"
     assert sec_findings[0].evidence["metadata"].get("resolution_ambiguous") is True  # type: ignore[index]
+
+
+def test_ast_handles_with_and_async_with_nesting(tmp_path: Path) -> None:
+    """With / AsyncWith blocks contribute nesting depth without expecting `.orelse`."""
+    settings = Settings(environment="test", data_dir=tmp_path / "data")
+    code = (
+        "def read_with_context(path):\n"
+        "    '''Read file using nested with blocks.'''\n"
+        "    with open(path, 'r', encoding='utf-8') as handle:\n"
+        "        for line in handle:\n"
+        "            if line:\n"
+        "                with handle:\n"
+        "                    return line\n"
+        "    return ''\n"
+        "\n"
+        "async def async_with_context(ctx):\n"
+        "    '''Handle async with nesting cleanly.'''\n"
+        "    async with ctx:\n"
+        "        return 1\n"
+    )
+    snap = _make_snapshot([("with_blocks.py", code)])
+    res = analyze_snapshot_ast(snap, settings=settings)
+
+    assert "with_blocks.py" in res.analyzed_files
+    assert res.failed_files == ()

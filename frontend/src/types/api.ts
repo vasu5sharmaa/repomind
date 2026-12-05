@@ -95,3 +95,257 @@ export interface ApiErrorPayload {
   detail?: string | ValidationErrorDetailItem[];
   error_code?: string;
 }
+
+export interface RepositoryFileContentResponse {
+  repository_id: string;
+  file_path: string;
+  language: string | null;
+  size_bytes: number;
+  line_count: number;
+  sha256: string;
+  content: string;
+  truncated: boolean;
+}
+
+export interface SymbolArgumentItem {
+  name: string;
+  kind: string;
+  annotation: string | null;
+  has_default: boolean;
+}
+
+export interface CodeSymbolItem {
+  file_path: string;
+  kind: string;
+  name: string;
+  qualified_name: string;
+  parent_symbol: string | null;
+  start_line: number;
+  end_line: number;
+  arguments: SymbolArgumentItem[];
+  decorators: string[];
+  return_annotation: string | null;
+  docstring: string | null;
+  is_async: boolean;
+}
+
+export interface RepositorySymbolsResponse {
+  repository_id: string;
+  total: number;
+  limit: number;
+  offset: number;
+  symbols: CodeSymbolItem[];
+}
+
+export interface RepositorySymbolsQueryParams {
+  file_path?: string;
+  kind?: string;
+  name?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface CodeImportItem {
+  source_file: string;
+  target_file: string | null;
+  target_module: string;
+  imported_names: string[];
+  category: string;
+  resolution_status: string;
+  relative_level: number;
+  line_number: number;
+}
+
+export interface RepositoryImportsResponse {
+  repository_id: string;
+  total: number;
+  limit: number;
+  offset: number;
+  imports: CodeImportItem[];
+}
+
+export interface RepositoryImportsQueryParams {
+  file_path?: string;
+  category?: string;
+  resolution_status?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface ParseStatusResponse {
+  repository_id: string;
+  status: 'not_parsed' | 'completed' | 'failed' | string;
+  parse_run_id: string | null;
+  parsed_files_count: number;
+  failed_files_count: number;
+  skipped_files_count: number;
+  unsupported_files_count: number;
+  total_symbols: number;
+  total_dependencies: number;
+  circular_cycles_count: number;
+  parsed_at: string | null;
+  error_message: string | null;
+}
+
+export interface ParseRepositoryRequest {
+  force_reparse?: boolean;
+}
+
+export interface ParsedFileSummary {
+  file_path: string;
+  language: string | null;
+  parse_status: string;
+  error_message: string | null;
+  symbol_count: number;
+  import_count: number;
+}
+
+export interface ParseRepositoryResponse {
+  repository_id: string;
+  parse_run_id: string;
+  status: string;
+  parsed_files_count: number;
+  failed_files_count: number;
+  skipped_files_count: number;
+  unsupported_files_count: number;
+  total_symbols: number;
+  total_dependencies: number;
+  circular_cycles_count: number;
+  parsed_at: string;
+  file_results: ParsedFileSummary[];
+}
+
+export interface IndexRepositoryRequest {
+  force_rebuild?: boolean;
+}
+
+export interface IndexRepositoryResponse {
+  repository_id: string;
+  generation_id: string;
+  parse_run_id: string | null;
+  status: string;
+  embedding_model: string;
+  embedding_dimension: number;
+  chunk_count: number;
+  vector_count: number;
+  indexed_at: string | null;
+}
+
+export interface IndexStatusResponse {
+  repository_id: string;
+  status: 'not_indexed' | 'building' | 'completed' | 'stale' | 'corrupt' | string;
+  is_stale: boolean;
+  active_generation_id: string | null;
+  parse_run_id: string | null;
+  embedding_model: string;
+  embedding_dimension: number;
+  chunk_count: number;
+  vector_count: number;
+  indexed_at: string | null;
+}
+
+export interface RunAnalysisRequest {
+  force_reanalyze?: boolean;
+  include_ruff?: boolean;
+}
+
+export interface SeverityCounts {
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  info: number;
+  total: number;
+}
+
+export interface CategoryCounts {
+  architecture: number;
+  quality: number;
+  security: number;
+  total: number;
+}
+
+export interface ScannerExecutionStatusItem {
+  scanner: string;
+  status: 'completed' | 'partial' | 'disabled' | 'unavailable' | 'failed' | 'skipped' | string;
+  version: string | null;
+  files_scanned: number;
+  findings_count: number;
+  truncated: boolean;
+  detail: string | null;
+}
+
+export interface AnalysisCoverage {
+  total_repo_files: number;
+  fully_analyzed_files: number;
+  partially_analyzed_files: number;
+  unsupported_language_files: number;
+  skipped_files: number;
+  failed_files: number;
+  coverage_ratio: number | null;
+  is_complete_coverage: boolean;
+  scanner_statuses: ScannerExecutionStatusItem[];
+  truncated: boolean;
+  truncation_reasons: string[];
+}
+
+export interface CategoryScoreDetail {
+  category: 'architecture' | 'maintainability' | 'security' | string;
+  score: number | null;
+  weight: number;
+  status: 'scored' | 'insufficient_evidence' | 'partial' | string;
+  deduction_points: number;
+  factors: string[];
+  rationale: string;
+}
+
+export interface ScoreBreakdown {
+  health_score: number | null;
+  architecture_score: number | null;
+  maintainability_score: number | null;
+  security_score: number | null;
+  is_complete_score: boolean;
+  insufficient_evidence_reason: string | null;
+  categories: CategoryScoreDetail[];
+  methodology_summary: string;
+}
+
+export interface RunAnalysisResponse {
+  repository_id: string;
+  analysis_run_id: string;
+  parse_run_id: string | null;
+  status: 'pending' | 'running' | 'completed' | 'failed' | string;
+  is_active: boolean;
+  is_stale: boolean;
+  repo_fingerprint: string;
+  analyzer_version: string;
+  scores: ScoreBreakdown;
+  severity_counts: SeverityCounts;
+  category_counts: CategoryCounts;
+  coverage: AnalysisCoverage;
+  circular_dependency_count: number;
+  findings_truncated: boolean;
+  analyzed_at: string | null;
+  disclaimer: string;
+}
+
+export interface AnalysisSummaryResponse {
+  repository_id: string;
+  analysis_run_id: string;
+  parse_run_id: string | null;
+  status: 'pending' | 'running' | 'completed' | 'failed' | string;
+  is_active: boolean;
+  is_stale: boolean;
+  repo_fingerprint: string;
+  analyzer_version: string;
+  config_fingerprint: string;
+  tool_versions: Record<string, string | null>;
+  scores: ScoreBreakdown;
+  severity_counts: SeverityCounts;
+  category_counts: CategoryCounts;
+  coverage: AnalysisCoverage;
+  graph_summary: Record<string, number>;
+  findings_truncated: boolean;
+  analyzed_at: string | null;
+  disclaimer: string;
+}
