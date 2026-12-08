@@ -213,10 +213,10 @@ export function OverviewPage() {
       ) : repository ? (
         <div className="space-y-6">
           <Card>
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-              <div className="min-w-0 space-y-2">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+              <div className="min-w-0 flex-1 space-y-2">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <h1 className="break-words text-xl font-semibold tracking-tight text-ink sm:text-2xl">
+                  <h1 className="break-all text-xl font-semibold tracking-tight text-ink sm:text-2xl lg:break-words">
                     {repository.owner}/{repository.name}
                   </h1>
                   <Badge
@@ -254,7 +254,7 @@ export function OverviewPage() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
                 <Link
                   to={`/repos/${encodeURIComponent(repository.id)}/explorer`}
                   className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-violet-500/60 bg-violet-600 px-3 text-xs font-medium text-white transition-colors hover:bg-violet-500"

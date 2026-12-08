@@ -49,7 +49,6 @@ export const WORKSPACE_NAV_ITEMS: ReadonlyArray<WorkspaceNavItem> = [
     label: 'Search',
     description: 'Semantic code search backed by FAISS and symbol metadata',
     icon: Search,
-    milestone: 'M7.3',
     buildPath: (repositoryId) =>
       repositoryId
         ? `/repos/${encodeURIComponent(repositoryId)}/search`
@@ -60,7 +59,6 @@ export const WORKSPACE_NAV_ITEMS: ReadonlyArray<WorkspaceNavItem> = [
     label: 'AI Assistant',
     description: 'Grounded repository Q&A with exact file and line citations',
     icon: MessageSquareCode,
-    milestone: 'M7.3',
     buildPath: (repositoryId) =>
       repositoryId ? `/repos/${encodeURIComponent(repositoryId)}/qa` : '/qa',
   },

@@ -349,3 +349,116 @@ export interface AnalysisSummaryResponse {
   analyzed_at: string | null;
   disclaimer: string;
 }
+
+export interface SemanticSearchRequest {
+  query: string;
+  top_k?: number;
+  file_path_prefix?: string | null;
+  language?: string | null;
+  symbol_type?: string | null;
+}
+
+export interface SemanticSearchResultItem {
+  vector_id: number;
+  score: number;
+  file_path: string;
+  language: string | null;
+  symbol_name: string | null;
+  symbol_type: string | null;
+  start_line: number;
+  end_line: number;
+  snippet: string;
+}
+
+export interface SemanticSearchResponse {
+  repository_id: string;
+  generation_id: string;
+  query: string;
+  top_k: number;
+  total_results: number;
+  results: SemanticSearchResultItem[];
+}
+
+export type QaAnswerMode = 'ollama' | 'extractive' | 'insufficient_evidence';
+
+export interface AskQuestionRequest {
+  question: string;
+  session_id?: string;
+  top_k?: number | null;
+  use_llm?: boolean;
+  file_path_prefix?: string | null;
+  language?: string | null;
+  symbol_type?: string | null;
+}
+
+export interface QaCitationItem {
+  evidence_id: string;
+  vector_id: number;
+  generation_id: string;
+  file_path: string;
+  language: string | null;
+  symbol_name: string | null;
+  symbol_type: string | null;
+  start_line: number;
+  end_line: number;
+  score: number;
+  snippet: string;
+}
+
+export interface AskQuestionResponse {
+  repository_id: string;
+  session_id: string;
+  generation_id: string;
+  turn_index: number;
+  question: string;
+  answer: string;
+  answer_mode: QaAnswerMode;
+  used_llm: boolean;
+  model_name: string | null;
+  fallback_reason: string | null;
+  insufficient_evidence: boolean;
+  max_relevance_score: number;
+  citations: QaCitationItem[];
+  created_at: string;
+}
+
+export interface QaSessionSummaryItem {
+  session_id: string;
+  repository_id: string;
+  title: string | null;
+  message_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QaSessionListResponse {
+  repository_id: string;
+  total: number;
+  limit: number;
+  offset: number;
+  sessions: QaSessionSummaryItem[];
+}
+
+export interface QaMessageItem {
+  turn_index: number;
+  role: 'user' | 'assistant';
+  content: string;
+  answer_mode: QaAnswerMode | null;
+  used_llm: boolean;
+  model_name: string | null;
+  generation_id: string | null;
+  citations: QaCitationItem[];
+  created_at: string;
+}
+
+export interface QaSessionDetailResponse {
+  session_id: string;
+  repository_id: string;
+  title: string | null;
+  total_messages: number;
+  limit: number;
+  offset: number;
+  messages: QaMessageItem[];
+  created_at: string;
+  updated_at: string;
+}

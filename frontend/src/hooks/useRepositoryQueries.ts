@@ -1,7 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import { ApiClientError } from '../api/client';
 import {
   analyzeRepository,
+  askRepositoryQuestion,
   getAllRepositoryFileImports,
   getAllRepositoryFileSymbols,
   getAllRepositoryFiles,
@@ -9,6 +11,8 @@ import {
   getHealth,
   getIndexStatus,
   getParseStatus,
+  getQaSessionDetail,
+  getQaSessions,
   getRepository,
   getRepositoryFileContent,
   getRepositoryFiles,
@@ -16,19 +20,54 @@ import {
   indexRepository,
   parseRepository,
   runRepositoryAnalysis,
+  searchRepository,
 } from '../api/repositories';
 import type {
   AnalysisSummaryResponse,
   AnalyzeRepositoryRequest,
+  AskQuestionRequest,
+  AskQuestionResponse,
   IndexRepositoryRequest,
   IndexRepositoryResponse,
   ParseRepositoryRequest,
   ParseRepositoryResponse,
+  QaSessionDetailResponse,
   RepositoryDetailResponse,
   RepositoryFilesQueryParams,
   RunAnalysisRequest,
   RunAnalysisResponse,
+  SemanticSearchRequest,
+  SemanticSearchResponse,
 } from '../types/api';
+
+export interface NormalizedSemanticSearchParams {
+  query: string;
+  top_k: number;
+  file_path_prefix: string | null;
+  language: string | null;
+  symbol_type: string | null;
+}
+
+export function normalizeSemanticSearchParams(
+  payload: SemanticSearchRequest,
+): NormalizedSemanticSearchParams {
+  const cleanOptional = (value?: string | null): string | null => {
+    const trimmed = typeof value === 'string' ? value.trim() : '';
+    return trimmed ? trimmed : null;
+  };
+  const topK =
+    typeof payload.top_k === 'number' && Number.isFinite(payload.top_k)
+      ? Math.min(50, Math.max(1, Math.trunc(payload.top_k)))
+      : 10;
+
+  return {
+    query: payload.query.trim(),
+    top_k: topK,
+    file_path_prefix: cleanOptional(payload.file_path_prefix),
+    language: cleanOptional(payload.language),
+    symbol_type: cleanOptional(payload.symbol_type),
+  };
+}
 
 export const repositoryQueryKeys = {
   all: ['repositories'] as const,
@@ -52,6 +91,23 @@ export const repositoryQueryKeys = {
     ['repositories', 'index-status', repositoryId] as const,
   analysisSummary: (repositoryId: string) =>
     ['repositories', 'analysis-summary', repositoryId] as const,
+  search: (repositoryId: string, params: NormalizedSemanticSearchParams) =>
+    [
+      'repositories',
+      'search',
+      repositoryId,
+      {
+        query: params.query,
+        top_k: params.top_k,
+        file_path_prefix: params.file_path_prefix,
+        language: params.language,
+        symbol_type: params.symbol_type,
+      },
+    ] as const,
+  qaSessions: (repositoryId: string) =>
+    ['repositories', 'qa', repositoryId, 'sessions'] as const,
+  qaSession: (repositoryId: string, sessionId: string) =>
+    ['repositories', 'qa', repositoryId, 'session', sessionId] as const,
 };
 
 function shouldRetryApiQuery(failureCount: number, error: Error): boolean {
@@ -226,6 +282,12 @@ export function useAnalyzeRepositoryMutation() {
       void queryClient.invalidateQueries({
         queryKey: repositoryQueryKeys.analysisSummary(repository.id),
       });
+      queryClient.removeQueries({
+        queryKey: ['repositories', 'search', repository.id],
+      });
+      queryClient.removeQueries({
+        queryKey: ['repositories', 'qa', repository.id],
+      });
     },
   });
 }
@@ -252,6 +314,9 @@ export function useParseRepositoryMutation(repositoryId: string) {
       void queryClient.invalidateQueries({
         queryKey: repositoryQueryKeys.analysisSummary(repositoryId),
       });
+      queryClient.removeQueries({
+        queryKey: ['repositories', 'search', repositoryId],
+      });
     },
   });
 }
@@ -265,6 +330,9 @@ export function useIndexRepositoryMutation(repositoryId: string) {
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: repositoryQueryKeys.indexStatus(repositoryId),
+      });
+      queryClient.removeQueries({
+        queryKey: ['repositories', 'search', repositoryId],
       });
     },
   });
@@ -282,4 +350,162 @@ export function useRunAnalysisMutation(repositoryId: string) {
       });
     },
   });
+}
+
+export function useSemanticSearchMutation(repositoryId: string) {
+  const queryClient = useQueryClient();
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, [repositoryId]);
+
+  return useMutation<SemanticSearchResponse, ApiClientError, SemanticSearchRequest>({
+    mutationKey: ['repositories', 'search-mutation', repositoryId],
+    retry: false,
+    mutationFn: (payload) => {
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      return searchRepository(
+        repositoryId,
+        normalizeSemanticSearchParams(payload),
+        controller.signal,
+      );
+    },
+    onSuccess: (data, variables) => {
+      const normalized = normalizeSemanticSearchParams(variables);
+      queryClient.setQueryData(
+        repositoryQueryKeys.search(repositoryId, normalized),
+        data,
+      );
+    },
+  });
+}
+
+export const QA_SESSIONS_PAGE_SIZE = 20;
+export const QA_MESSAGES_PAGE_SIZE = 50;
+
+export function useQaSessionsInfiniteQuery(repositoryId?: string, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: repositoryQueryKeys.qaSessions(repositoryId ?? ''),
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) =>
+      getQaSessions(
+        repositoryId as string,
+        { limit: QA_SESSIONS_PAGE_SIZE, offset: pageParam },
+        signal,
+      ),
+    getNextPageParam: (lastPage, allPages) => {
+      const loaded = allPages.reduce((sum, page) => sum + page.sessions.length, 0);
+      if (loaded >= lastPage.total || lastPage.sessions.length === 0) {
+        return undefined;
+      }
+      return loaded;
+    },
+    enabled: Boolean(repositoryId && enabled),
+    staleTime: 30_000,
+    retry: shouldRetryApiQuery,
+  });
+}
+
+export function normalizeQaQuestionRequest(payload: AskQuestionRequest): AskQuestionRequest {
+  const cleanOptional = (value?: string | null): string | null => {
+    const trimmed = typeof value === 'string' ? value.trim() : '';
+    return trimmed ? trimmed : null;
+  };
+  const topK =
+    typeof payload.top_k === 'number' && Number.isFinite(payload.top_k)
+      ? Math.min(20, Math.max(1, Math.trunc(payload.top_k)))
+      : undefined;
+
+  const cleanSessionId = typeof payload.session_id === 'string' ? payload.session_id.trim() : '';
+  const requestBody: AskQuestionRequest = {
+    question: payload.question.trim(),
+    use_llm: payload.use_llm ?? true,
+    file_path_prefix: cleanOptional(payload.file_path_prefix),
+    language: cleanOptional(payload.language),
+    symbol_type: cleanOptional(payload.symbol_type),
+  };
+
+  if (cleanSessionId) {
+    requestBody.session_id = cleanSessionId;
+  }
+  if (topK !== undefined) {
+    requestBody.top_k = topK;
+  }
+  return requestBody;
+}
+
+export function useRepositoryQaMutation(repositoryId: string) {
+  const queryClient = useQueryClient();
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, [repositoryId]);
+
+  const abortActiveRequest = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+  };
+
+  const mutation = useMutation<AskQuestionResponse, ApiClientError, AskQuestionRequest>({
+    mutationKey: ['repositories', 'qa-mutation', repositoryId],
+    retry: false,
+    mutationFn: (payload) => {
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      return askRepositoryQuestion(
+        repositoryId,
+        normalizeQaQuestionRequest(payload),
+        controller.signal,
+      );
+    },
+    onSuccess: (data) => {
+      void queryClient.invalidateQueries({
+        queryKey: repositoryQueryKeys.qaSessions(repositoryId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: repositoryQueryKeys.qaSession(repositoryId, data.session_id),
+      });
+    },
+  });
+
+  return {
+    ...mutation,
+    abortActiveRequest,
+  };
+}
+
+export function useFetchQaSessionPage(repositoryId: string) {
+  const queryClient = useQueryClient();
+
+  return async (
+    sessionId: string,
+    params: { limit?: number; offset?: number } = {},
+  ): Promise<QaSessionDetailResponse> => {
+    const limit = params.limit ?? QA_MESSAGES_PAGE_SIZE;
+    const offset = params.offset ?? 0;
+    return queryClient.fetchQuery({
+      queryKey: [...repositoryQueryKeys.qaSession(repositoryId, sessionId), { limit, offset }],
+      queryFn: ({ signal }) =>
+        getQaSessionDetail(repositoryId, sessionId, { limit, offset }, signal),
+      staleTime: 0,
+      retry: shouldRetryApiQuery,
+    });
+  };
+}
+
+export function useReconcileQaSession(repositoryId: string) {
+  const fetchPage = useFetchQaSessionPage(repositoryId);
+
+  return async (sessionId: string): Promise<QaSessionDetailResponse> => {
+    return fetchPage(sessionId, { limit: 200, offset: 0 });
+  };
 }

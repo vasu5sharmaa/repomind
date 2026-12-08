@@ -23,12 +23,21 @@ import type {
   RepositorySymbolsResponse,
   RunAnalysisRequest,
   RunAnalysisResponse,
+  AskQuestionRequest,
+  AskQuestionResponse,
+  QaSessionDetailResponse,
+  QaSessionListResponse,
+  SemanticSearchRequest,
+  SemanticSearchResponse,
 } from '../types/api';
 
 const ANALYZE_TIMEOUT_MS = 120_000;
 const PARSE_TIMEOUT_MS = 120_000;
 const INDEX_TIMEOUT_MS = 180_000;
 const STATIC_ANALYSIS_TIMEOUT_MS = 180_000;
+const SEARCH_TIMEOUT_MS = 30_000;
+// Backend Ollama connect (1.5s) + read (30s) plus CPU FAISS embedding/retrieval
+const QA_TIMEOUT_MS = 45_000;
 const FILES_PAGE_LIMIT = 1000;
 const SYMBOLS_IMPORTS_PAGE_LIMIT = 500;
 const MAX_PAGINATION_PAGES = 20;
@@ -345,5 +354,78 @@ export function runRepositoryAnalysis(
       signal,
       timeoutMs: STATIC_ANALYSIS_TIMEOUT_MS,
     },
+  );
+}
+
+export function searchRepository(
+  repositoryId: string,
+  payload: SemanticSearchRequest,
+  signal?: AbortSignal,
+): Promise<SemanticSearchResponse> {
+  return apiRequest<SemanticSearchResponse>(
+    `/repositories/${encodeURIComponent(repositoryId)}/search`,
+    {
+      method: 'POST',
+      body: payload,
+      signal,
+      timeoutMs: SEARCH_TIMEOUT_MS,
+    },
+  );
+}
+
+export function askRepositoryQuestion(
+  repositoryId: string,
+  payload: AskQuestionRequest,
+  signal?: AbortSignal,
+): Promise<AskQuestionResponse> {
+  return apiRequest<AskQuestionResponse>(
+    `/repositories/${encodeURIComponent(repositoryId)}/qa`,
+    {
+      method: 'POST',
+      body: payload,
+      signal,
+      timeoutMs: QA_TIMEOUT_MS,
+    },
+  );
+}
+
+export function getQaSessions(
+  repositoryId: string,
+  params: { limit?: number; offset?: number } = {},
+  signal?: AbortSignal,
+): Promise<QaSessionListResponse> {
+  const search = new URLSearchParams();
+  if (params.limit !== undefined) {
+    search.set('limit', String(params.limit));
+  }
+  if (params.offset !== undefined) {
+    search.set('offset', String(params.offset));
+  }
+  const query = search.toString();
+  const suffix = query ? `?${query}` : '';
+  return apiRequest<QaSessionListResponse>(
+    `/repositories/${encodeURIComponent(repositoryId)}/qa/sessions${suffix}`,
+    { signal },
+  );
+}
+
+export function getQaSessionDetail(
+  repositoryId: string,
+  sessionId: string,
+  params: { limit?: number; offset?: number } = {},
+  signal?: AbortSignal,
+): Promise<QaSessionDetailResponse> {
+  const search = new URLSearchParams();
+  if (params.limit !== undefined) {
+    search.set('limit', String(params.limit));
+  }
+  if (params.offset !== undefined) {
+    search.set('offset', String(params.offset));
+  }
+  const query = search.toString();
+  const suffix = query ? `?${query}` : '';
+  return apiRequest<QaSessionDetailResponse>(
+    `/repositories/${encodeURIComponent(repositoryId)}/qa/sessions/${encodeURIComponent(sessionId)}${suffix}`,
+    { signal },
   );
 }

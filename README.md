@@ -79,7 +79,7 @@ RepoMind/
 - [x] **Milestone 4:** Code-aware AST chunking, local `all-MiniLM-L6-v2` CPU embeddings, generation-based FAISS `IndexFlatIP` persistence, and semantic search APIs
 - [x] **Milestone 5:** Repository-aware Hybrid RAG Q&A (FAISS retrieval + optional local Ollama + deterministic extractive fallback)
 - [x] **Milestone 6:** Architecture visualization and code quality analysis
-- [ ] **Milestone 7:** React dashboard and frontend integration *(M7.1 foundation and M7.2 Explorer + analysis pipeline complete; M7.3–M7.4 upcoming)*
+- [ ] **Milestone 7:** React dashboard and frontend integration *(M7.1 foundation, M7.2 Explorer + analysis pipeline, and M7.3 Semantic Search + AI Assistant complete; M7.4 Architecture & Quality views upcoming)*
 - [ ] **Milestone 8:** Testing, optimization, documentation, and Docker
 
 ---
@@ -349,4 +349,22 @@ RepoMind M6 adds deterministic, zero-execution repository architecture graph pro
 - **Filesystem TOCTOU Boundary:** Snapshot reading enforces repo-relative paths, parent link checks, `S_ISREG`, and `O_NOFOLLOW` where OS-supported (POSIX; Windows `O_NOFOLLOW` is `0`), plus SHA-256 verification. This materially constrains link-swap races without claiming full OS sandboxing or complete filesystem atomicity across concurrent external writers.
 - **Lease Fencing & Recovery:** Startup recovery reclaims only expired leases (never elapsed runtime alone while heartbeats keep a lease valid). Conditional activation fencing prevents stale writers from activating results or overwriting recovered runs, but lease expiration alone cannot forcibly halt an OS thread paused in another worker until it reaches its next check.
 - **Static Coverage Scope & Windows/WSL2:** Pure-Python AST checks, NetworkX graphs, SQLite persistence, and trusted-env Ruff execute natively on both Windows (`python 3.14.4`) and WSL2 (`python 3.14.4`) with zero Torch/FAISS/Ollama dependency. Static rules remain intra-file AST/syntactic heuristics (not complete vulnerability detection); non-Python languages are marked `unsupported` and excluded from quality/security scoring.
+
+---
+
+## React Dashboard & Semantic / AI Workflows (Milestone 7.1 – 7.3)
+
+The `frontend/` React + TypeScript + Vite dashboard connects directly to FastAPI endpoints under `/api` (proxied locally during development via `http://127.0.0.1:5173 -> http://127.0.0.1:8000` with zero mock fallbacks):
+
+- **Overview & Analysis Pipeline (`/`, `/repos/:id`):** Repository ingestion, scanned telemetry metrics, file/directory root previews, and explicit manual triggers for Python AST parsing (`POST /parse`), semantic FAISS indexing (`POST /index`), and static quality/security analysis (`POST /analysis/run`). Force rebuilds require explicit confirmation, and long requests enforce bounded timeouts and state reconciliation rather than silent polling assumptions.
+- **Read-Only Source Code Explorer (`/repos/:id/explorer`):** Paginated tree browsing, language/search filters, Prism syntax highlighting, line numbers, clipboard copy, jump-to-line controls, symbol outline navigation, URL deep links (`?file=...&line=...`), and a mobile file-tree drawer backed by bounded SHA-256-verified reads (`GET /content`).
+- **Semantic Code Search (`/repos/:id/search`):** Explicit manual query submission (`POST /search`, never auto-run on mount), FAISS readiness/staleness gating, `top_k` (`1..50`) and metadata filters (`file_path_prefix`, `language`, exact chunker `symbol_type` values), active generation alignment checks, score badges, collapsible snippets, and `Open in Explorer` links.
+- **Repository AI Assistant (`/repos/:id/qa`):** Multi-turn grounded Q&A (`POST /qa`) supporting `Local AI (Ollama)` and `Extractive Only` (`use_llm=false`), automatic deterministic extractive fallback, explicit `Insufficient Evidence` reporting below `rag_min_score`, verified `[E#]` inline citation pills and evidence cards, historical-generation warnings when the active FAISS index changes, persistent repository-scoped conversation history (`GET /qa/sessions`, `GET /qa/sessions/{session_id}`), `?session=<id>` URL deep-link restoration across reloads, paginated conversation/message loading (`Load More`), `New Chat` context isolation, mobile history drawer, and zero `localStorage`/`sessionStorage` persistence of source code or chat history.
+
+### Windows vs. WSL2 Runtime Notes & Limitations (M7.3)
+
+- **ML Feature Split:** Native Windows runs M1–M3 ingestion/parsing and M6 static analysis natively, while Ubuntu WSL2 (`backend/requirements-wsl.lock.txt`) runs CPU-only PyTorch, `sentence-transformers/all-MiniLM-L6-v2` (offline HuggingFace cache supported via `HF_HUB_OFFLINE=1` & `TRANSFORMERS_OFFLINE=1`), and FAISS retrieval cleanly without Windows Smart App Control native DLL blocks.
+- **Separate Data Directories:** Windows uses `./data` by default while WSL2 defaults to `$HOME/.local/share/repomind/data`; keep both SQLite databases and `repos/` / `indexes/` directories separate rather than sharing Windows SQLite files over `/mnt/c`.
+- **Optional Local LLM:** If Ollama (`http://127.0.0.1:11434`) is absent or stopped, queries requesting `Local AI (Ollama)` fall back automatically to grounded `extractive` answers (`fallback_reason=ollama_unavailable`). Live end-to-end Ollama LLM synthesis remains unverified (verified via mocked transport and live `ollama_unavailable` extractive fallback / `insufficient_evidence` threshold checks).
+- **Historical Snapshots & Upcoming Milestones:** Saved Q&A citations keep the generation ID and line coordinates recorded when answered (`Open in Explorer` opens the repository's current checked-out files). Architecture Graph & Quality Findings dashboard pages remain scheduled for **M7.4**, and Docker/packaging polish for **Milestone 8**.
 

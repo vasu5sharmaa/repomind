@@ -20,5 +20,7 @@ export default defineConfig({
     css: true,
     clearMocks: true,
     restoreMocks: true,
+    // Cap parallel JSDOM workers to prevent CPU/event-loop contention timeouts across heavy route integration suites.
+    maxWorkers: 2,
   },
 });
