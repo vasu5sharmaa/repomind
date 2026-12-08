@@ -2,12 +2,13 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { createAppQueryClient } from './lib/queryClient';
+import { ArchitecturePage } from './pages/ArchitecturePage';
 import { ExplorerPage } from './pages/ExplorerPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { OverviewPage } from './pages/OverviewPage';
-import { PlaceholderFeaturePage } from './pages/PlaceholderFeaturePage';
 import { RepositoryQaPage } from './pages/RepositoryQaPage';
 import { SearchPage } from './pages/SearchPage';
+import { SecurityPage } from './pages/SecurityPage';
 
 export function AppRoutes() {
   return (
@@ -17,22 +18,13 @@ export function AppRoutes() {
       <Route path="/repos/:repositoryId/explorer" element={<ExplorerPage />} />
       <Route path="/repos/:repositoryId/search" element={<SearchPage />} />
       <Route path="/repos/:repositoryId/qa" element={<RepositoryQaPage />} />
-      <Route
-        path="/repos/:repositoryId/architecture"
-        element={<PlaceholderFeaturePage section="architecture" />}
-      />
-      <Route
-        path="/repos/:repositoryId/security"
-        element={<PlaceholderFeaturePage section="security" />}
-      />
+      <Route path="/repos/:repositoryId/architecture" element={<ArchitecturePage />} />
+      <Route path="/repos/:repositoryId/security" element={<SecurityPage />} />
       <Route path="/explorer" element={<ExplorerPage />} />
       <Route path="/search" element={<SearchPage />} />
       <Route path="/qa" element={<RepositoryQaPage />} />
-      <Route
-        path="/architecture"
-        element={<PlaceholderFeaturePage section="architecture" />}
-      />
-      <Route path="/security" element={<PlaceholderFeaturePage section="security" />} />
+      <Route path="/architecture" element={<ArchitecturePage />} />
+      <Route path="/security" element={<SecurityPage />} />
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
   );

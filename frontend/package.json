@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.66.0",
+    "@xyflow/react": "^13.0.3",
     "lucide-react": "^0.475.0",
     "prismjs": "^1.30.0",
     "react": "^19.0.0",

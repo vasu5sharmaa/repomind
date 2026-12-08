@@ -1,7 +1,11 @@
 import { apiRequest } from './client';
 import type {
+  AnalysisFindingsQueryParams,
+  AnalysisFindingsResponse,
   AnalysisSummaryResponse,
   AnalyzeRepositoryRequest,
+  ArchitectureGraphQueryParams,
+  ArchitectureGraphResponse,
   CodeImportItem,
   CodeSymbolItem,
   HealthResponse,
@@ -35,6 +39,8 @@ const ANALYZE_TIMEOUT_MS = 120_000;
 const PARSE_TIMEOUT_MS = 120_000;
 const INDEX_TIMEOUT_MS = 180_000;
 const STATIC_ANALYSIS_TIMEOUT_MS = 180_000;
+const ARCHITECTURE_GRAPH_TIMEOUT_MS = 30_000;
+const ANALYSIS_FINDINGS_TIMEOUT_MS = 30_000;
 const SEARCH_TIMEOUT_MS = 30_000;
 // Backend Ollama connect (1.5s) + read (30s) plus CPU FAISS embedding/retrieval
 const QA_TIMEOUT_MS = 45_000;
@@ -341,6 +347,44 @@ export function getAnalysisSummary(
   );
 }
 
+export function getAnalysisFindings(
+  repositoryId: string,
+  params: AnalysisFindingsQueryParams = {},
+  signal?: AbortSignal,
+): Promise<AnalysisFindingsResponse> {
+  const search = new URLSearchParams();
+  if (params.category) {
+    search.set('category', params.category);
+  }
+  if (params.severity) {
+    search.set('severity', params.severity);
+  }
+  if (params.source) {
+    search.set('source', params.source);
+  }
+  if (params.file_path && params.file_path.trim()) {
+    search.set('file_path', params.file_path.trim());
+  }
+  if (params.rule_id && params.rule_id.trim()) {
+    search.set('rule_id', params.rule_id.trim());
+  }
+  if (params.limit !== undefined) {
+    search.set('limit', String(params.limit));
+  }
+  if (params.offset !== undefined) {
+    search.set('offset', String(params.offset));
+  }
+  const query = search.toString();
+  const suffix = query ? `?${query}` : '';
+  return apiRequest<AnalysisFindingsResponse>(
+    `/repositories/${encodeURIComponent(repositoryId)}/analysis/findings${suffix}`,
+    {
+      signal,
+      timeoutMs: ANALYSIS_FINDINGS_TIMEOUT_MS,
+    },
+  );
+}
+
 export function runRepositoryAnalysis(
   repositoryId: string,
   payload: RunAnalysisRequest = {},
@@ -427,5 +471,41 @@ export function getQaSessionDetail(
   return apiRequest<QaSessionDetailResponse>(
     `/repositories/${encodeURIComponent(repositoryId)}/qa/sessions/${encodeURIComponent(sessionId)}${suffix}`,
     { signal },
+  );
+}
+
+export function getArchitectureGraph(
+  repositoryId: string,
+  params: ArchitectureGraphQueryParams = {},
+  signal?: AbortSignal,
+): Promise<ArchitectureGraphResponse> {
+  const search = new URLSearchParams();
+  if (params.view) {
+    search.set('view', params.view);
+  }
+  if (params.focus_path && params.focus_path.trim()) {
+    search.set('focus_path', params.focus_path.trim());
+  }
+  if (params.include_external !== undefined) {
+    search.set('include_external', String(params.include_external));
+  }
+  if (params.include_cycles_only !== undefined) {
+    search.set('include_cycles_only', String(params.include_cycles_only));
+  }
+  if (params.max_nodes !== undefined) {
+    search.set('max_nodes', String(params.max_nodes));
+  }
+  if (params.max_edges !== undefined) {
+    search.set('max_edges', String(params.max_edges));
+  }
+
+  const query = search.toString();
+  const suffix = query ? `?${query}` : '';
+  return apiRequest<ArchitectureGraphResponse>(
+    `/repositories/${encodeURIComponent(repositoryId)}/architecture/graph${suffix}`,
+    {
+      signal,
+      timeoutMs: ARCHITECTURE_GRAPH_TIMEOUT_MS,
+    },
   );
 }

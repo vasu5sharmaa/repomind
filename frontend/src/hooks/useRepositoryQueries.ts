@@ -7,7 +7,9 @@ import {
   getAllRepositoryFileImports,
   getAllRepositoryFileSymbols,
   getAllRepositoryFiles,
+  getAnalysisFindings,
   getAnalysisSummary,
+  getArchitectureGraph,
   getHealth,
   getIndexStatus,
   getParseStatus,
@@ -23,10 +25,18 @@ import {
   searchRepository,
 } from '../api/repositories';
 import type {
+  AnalysisFindingsQueryParams,
+  AnalysisFindingsResponse,
   AnalysisSummaryResponse,
   AnalyzeRepositoryRequest,
+  ArchitectureGraphQueryParams,
+  ArchitectureGraphResponse,
+  ArchitectureGraphView,
   AskQuestionRequest,
   AskQuestionResponse,
+  FindingCategory,
+  FindingSeverity,
+  FindingSource,
   IndexRepositoryRequest,
   IndexRepositoryResponse,
   ParseRepositoryRequest,
@@ -69,6 +79,96 @@ export function normalizeSemanticSearchParams(
   };
 }
 
+export interface NormalizedArchitectureGraphParams {
+  view: ArchitectureGraphView;
+  focus_path: string | null;
+  include_external: boolean;
+  include_cycles_only: boolean;
+  max_nodes: number;
+  max_edges: number;
+}
+
+export function normalizeArchitectureGraphParams(
+  params: ArchitectureGraphQueryParams = {},
+): NormalizedArchitectureGraphParams {
+  const view: ArchitectureGraphView =
+    params.view === 'package' || params.view === 'symbol' ? params.view : 'file';
+  const trimmedFocus = typeof params.focus_path === 'string' ? params.focus_path.trim() : '';
+  const maxNodes =
+    typeof params.max_nodes === 'number' && Number.isFinite(params.max_nodes)
+      ? Math.min(1000, Math.max(1, Math.trunc(params.max_nodes)))
+      : 120;
+  const maxEdges =
+    typeof params.max_edges === 'number' && Number.isFinite(params.max_edges)
+      ? Math.min(3000, Math.max(1, Math.trunc(params.max_edges)))
+      : 350;
+
+  return {
+    view,
+    focus_path: trimmedFocus ? trimmedFocus : null,
+    include_external: Boolean(params.include_external),
+    include_cycles_only: Boolean(params.include_cycles_only),
+    max_nodes: maxNodes,
+    max_edges: maxEdges,
+  };
+}
+
+export interface NormalizedFindingsQueryParams {
+  category: FindingCategory | null;
+  severity: FindingSeverity | null;
+  source: FindingSource | null;
+  file_path: string | null;
+  rule_id: string | null;
+  limit: number;
+  offset: number;
+}
+
+export function normalizeFindingsQueryParams(
+  params: AnalysisFindingsQueryParams = {},
+): NormalizedFindingsQueryParams {
+  const category =
+    params.category === 'security' ||
+    params.category === 'quality' ||
+    params.category === 'architecture'
+      ? params.category
+      : null;
+  const severity =
+    params.severity === 'critical' ||
+    params.severity === 'high' ||
+    params.severity === 'medium' ||
+    params.severity === 'low' ||
+    params.severity === 'info'
+      ? params.severity
+      : null;
+  const source =
+    params.source === 'architecture' ||
+    params.source === 'ast_quality' ||
+    params.source === 'ast_security' ||
+    params.source === 'ruff'
+      ? params.source
+      : null;
+  const trimmedPath = typeof params.file_path === 'string' ? params.file_path.trim() : '';
+  const trimmedRule = typeof params.rule_id === 'string' ? params.rule_id.trim() : '';
+  const limit =
+    typeof params.limit === 'number' && Number.isFinite(params.limit)
+      ? Math.min(200, Math.max(1, Math.trunc(params.limit)))
+      : 50;
+  const offset =
+    typeof params.offset === 'number' && Number.isFinite(params.offset)
+      ? Math.max(0, Math.trunc(params.offset))
+      : 0;
+
+  return {
+    category,
+    severity,
+    source,
+    file_path: trimmedPath ? trimmedPath : null,
+    rule_id: trimmedRule ? trimmedRule : null,
+    limit,
+    offset,
+  };
+}
+
 export const repositoryQueryKeys = {
   all: ['repositories'] as const,
   health: ['health'] as const,
@@ -91,6 +191,40 @@ export const repositoryQueryKeys = {
     ['repositories', 'index-status', repositoryId] as const,
   analysisSummary: (repositoryId: string) =>
     ['repositories', 'analysis-summary', repositoryId] as const,
+  analysisFindings: (
+    repositoryId: string,
+    params: NormalizedFindingsQueryParams,
+    analysisRunId?: string | null,
+  ) =>
+    [
+      'repositories',
+      'analysis-findings',
+      repositoryId,
+      analysisRunId ?? null,
+      {
+        category: params.category,
+        severity: params.severity,
+        source: params.source,
+        file_path: params.file_path,
+        rule_id: params.rule_id,
+        limit: params.limit,
+        offset: params.offset,
+      },
+    ] as const,
+  architectureGraph: (repositoryId: string, params: NormalizedArchitectureGraphParams) =>
+    [
+      'repositories',
+      'architecture-graph',
+      repositoryId,
+      {
+        view: params.view,
+        focus_path: params.focus_path,
+        include_external: params.include_external,
+        include_cycles_only: params.include_cycles_only,
+        max_nodes: params.max_nodes,
+        max_edges: params.max_edges,
+      },
+    ] as const,
   search: (repositoryId: string, params: NormalizedSemanticSearchParams) =>
     [
       'repositories',
@@ -113,6 +247,9 @@ export const repositoryQueryKeys = {
 function shouldRetryApiQuery(failureCount: number, error: Error): boolean {
   if (error instanceof ApiClientError) {
     if (error.status >= 400 && error.status < 500) {
+      return false;
+    }
+    if (error.isTimeout || error.errorCode === 'request_aborted') {
       return false;
     }
   }
@@ -282,6 +419,12 @@ export function useAnalyzeRepositoryMutation() {
       void queryClient.invalidateQueries({
         queryKey: repositoryQueryKeys.analysisSummary(repository.id),
       });
+      void queryClient.invalidateQueries({
+        queryKey: ['repositories', 'architecture-graph', repository.id],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['repositories', 'analysis-findings', repository.id],
+      });
       queryClient.removeQueries({
         queryKey: ['repositories', 'search', repository.id],
       });
@@ -313,6 +456,12 @@ export function useParseRepositoryMutation(repositoryId: string) {
       });
       void queryClient.invalidateQueries({
         queryKey: repositoryQueryKeys.analysisSummary(repositoryId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['repositories', 'architecture-graph', repositoryId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['repositories', 'analysis-findings', repositoryId],
       });
       queryClient.removeQueries({
         queryKey: ['repositories', 'search', repositoryId],
@@ -347,6 +496,12 @@ export function useRunAnalysisMutation(repositoryId: string) {
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: repositoryQueryKeys.analysisSummary(repositoryId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['repositories', 'architecture-graph', repositoryId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['repositories', 'analysis-findings', repositoryId],
       });
     },
   });
@@ -508,4 +663,45 @@ export function useReconcileQaSession(repositoryId: string) {
   return async (sessionId: string): Promise<QaSessionDetailResponse> => {
     return fetchPage(sessionId, { limit: 200, offset: 0 });
   };
+}
+
+export function useArchitectureGraphQuery(
+  repositoryId: string | undefined,
+  params: ArchitectureGraphQueryParams,
+  enabled = true,
+) {
+  const normalized = normalizeArchitectureGraphParams(params);
+  const symbolRequiresFocus = normalized.view === 'symbol' && !normalized.focus_path;
+
+  return useQuery<ArchitectureGraphResponse, ApiClientError>({
+    queryKey: repositoryQueryKeys.architectureGraph(repositoryId ?? '', normalized),
+    queryFn: ({ signal }) =>
+      getArchitectureGraph(repositoryId as string, normalized, signal),
+    enabled: Boolean(repositoryId && enabled && !symbolRequiresFocus),
+    staleTime: 30_000,
+    retry: shouldRetryApiQuery,
+  });
+}
+
+export function useAnalysisFindingsQuery(
+  repositoryId: string | undefined,
+  params: AnalysisFindingsQueryParams,
+  options: { enabled?: boolean; analysisRunId?: string | null } = {},
+) {
+  const normalized = normalizeFindingsQueryParams(params);
+  const enabled = options.enabled ?? true;
+  const analysisRunId = options.analysisRunId ?? null;
+
+  return useQuery<AnalysisFindingsResponse, ApiClientError>({
+    queryKey: repositoryQueryKeys.analysisFindings(
+      repositoryId ?? '',
+      normalized,
+      analysisRunId,
+    ),
+    queryFn: ({ signal }) =>
+      getAnalysisFindings(repositoryId as string, normalized, signal),
+    enabled: Boolean(repositoryId && enabled),
+    staleTime: 30_000,
+    retry: shouldRetryApiQuery,
+  });
 }

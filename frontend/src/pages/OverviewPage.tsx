@@ -13,6 +13,7 @@ import {
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
+import { RepositoryHealthOverviewCard } from '../components/health/RepositoryHealthOverviewCard';
 import { AnalysisPipeline } from '../components/repository/AnalysisPipeline';
 import { RepositoryUrlForm } from '../components/repository/RepositoryUrlForm';
 import { Badge } from '../components/ui/Badge';
@@ -337,6 +338,8 @@ export function OverviewPage() {
           </section>
 
           <AnalysisPipeline repository={repository} />
+
+          <RepositoryHealthOverviewCard repository={repository} />
 
           <div className="space-y-4">
             <Tabs

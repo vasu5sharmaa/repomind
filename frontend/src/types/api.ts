@@ -462,3 +462,153 @@ export interface QaSessionDetailResponse {
   created_at: string;
   updated_at: string;
 }
+
+export type ArchitectureGraphView = 'file' | 'package' | 'symbol';
+export type ArchitectureGraphNodeType = 'package' | 'file' | 'symbol' | 'external_package';
+export type ArchitectureGraphEdgeType =
+  | 'internal_import'
+  | 'external_import'
+  | 'package_dependency'
+  | 'contains_file'
+  | 'contains_symbol';
+export type ArchitectureGraphRelationshipKind = 'dependency' | 'containment' | 'aggregation';
+export type ArchitectureGraphGroupKind = 'python_package' | 'directory_group';
+
+export interface ArchitectureGraphQueryParams {
+  view?: ArchitectureGraphView;
+  focus_path?: string | null;
+  include_external?: boolean;
+  include_cycles_only?: boolean;
+  max_nodes?: number;
+  max_edges?: number;
+}
+
+export interface ArchitectureGraphPosition {
+  x: number;
+  y: number;
+}
+
+export interface ArchitectureGraphNodeData {
+  file_path: string | null;
+  package_name: string | null;
+  group_kind: ArchitectureGraphGroupKind | null;
+  language: string | null;
+  symbol_kind: string | null;
+  line_start: number | null;
+  line_end: number | null;
+  line_count: number | null;
+  symbol_count: number;
+  member_count: number | null;
+  in_degree: number;
+  out_degree: number;
+  is_important: boolean;
+  in_cycle: boolean;
+  finding_counts: SeverityCounts | null;
+}
+
+export interface ArchitectureGraphNode {
+  id: string;
+  type: ArchitectureGraphNodeType;
+  label: string;
+  position: ArchitectureGraphPosition;
+  data: ArchitectureGraphNodeData;
+}
+
+export interface ArchitectureGraphEdgeData {
+  imported_modules: string[];
+  line_numbers: number[];
+  weight: number;
+  is_cycle: boolean;
+}
+
+export interface ArchitectureGraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  type: ArchitectureGraphEdgeType;
+  relationship_kind: ArchitectureGraphRelationshipKind;
+  animated: boolean;
+  data: ArchitectureGraphEdgeData;
+}
+
+export interface ArchitectureGraphMetrics {
+  full_node_count: number;
+  full_edge_count: number;
+  full_file_count: number;
+  full_package_count: number;
+  isolated_node_count: number;
+  circular_dependency_count: number;
+  scc_group_count: number;
+  returned_node_count: number;
+  returned_edge_count: number;
+}
+
+export type FindingSeverity = 'critical' | 'high' | 'medium' | 'low' | 'info';
+export type FindingCategory = 'architecture' | 'quality' | 'security';
+export type FindingSource = 'architecture' | 'ast_quality' | 'ast_security' | 'ruff';
+export type FindingConfidence = 'high' | 'medium' | 'low';
+
+export interface FindingEvidenceItem {
+  snippet: string | null;
+  redacted: boolean;
+  context_tags: string[];
+  metadata: Record<string, string | number | boolean>;
+}
+
+export interface AnalysisFindingItem {
+  id: number;
+  rule_id: string;
+  source: FindingSource;
+  category: FindingCategory;
+  severity: FindingSeverity;
+  confidence: FindingConfidence;
+  file_path: string | null;
+  line_start: number | null;
+  line_end: number | null;
+  symbol_name: string | null;
+  title: string;
+  description: string;
+  remediation: string;
+  evidence: FindingEvidenceItem;
+}
+
+export interface AnalysisFindingsQueryParams {
+  category?: FindingCategory | null;
+  severity?: FindingSeverity | null;
+  source?: FindingSource | null;
+  file_path?: string | null;
+  rule_id?: string | null;
+  limit?: number;
+  offset?: number;
+}
+
+export interface AnalysisFindingsResponse {
+  repository_id: string;
+  analysis_run_id: string;
+  is_stale: boolean;
+  total: number;
+  limit: number;
+  offset: number;
+  truncated: boolean;
+  severity_counts: SeverityCounts;
+  items: AnalysisFindingItem[];
+  disclaimer: string;
+}
+
+export interface ArchitectureGraphResponse {
+  repository_id: string;
+  parse_run_id: string;
+  analysis_run_id: string | null;
+  view: ArchitectureGraphView;
+  focus_path: string | null;
+  nodes: ArchitectureGraphNode[];
+  edges: ArchitectureGraphEdge[];
+  cycles: string[][];
+  scc_groups: string[][];
+  cycles_truncated: boolean;
+  metrics: ArchitectureGraphMetrics;
+  truncated: boolean;
+  truncation_reason: string | null;
+  coverage: AnalysisCoverage;
+  disclaimer: string;
+}

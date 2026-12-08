@@ -67,7 +67,6 @@ export const WORKSPACE_NAV_ITEMS: ReadonlyArray<WorkspaceNavItem> = [
     label: 'Architecture',
     description: 'Interactive dependency graph, hubs, cycles, and architectural layers',
     icon: Network,
-    milestone: 'M7.4',
     buildPath: (repositoryId) =>
       repositoryId
         ? `/repos/${encodeURIComponent(repositoryId)}/architecture`
@@ -76,9 +75,8 @@ export const WORKSPACE_NAV_ITEMS: ReadonlyArray<WorkspaceNavItem> = [
   {
     id: 'security',
     label: 'Security',
-    description: 'Static quality & security findings, health score, and triage',
+    description: 'Static security, quality & architecture findings and coverage telemetry',
     icon: ShieldAlert,
-    milestone: 'M7.4',
     buildPath: (repositoryId) =>
       repositoryId
         ? `/repos/${encodeURIComponent(repositoryId)}/security`

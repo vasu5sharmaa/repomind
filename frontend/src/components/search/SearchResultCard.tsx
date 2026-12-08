@@ -1,5 +1,5 @@
 import { Check, Copy, ExternalLink, FileCode2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { buildExplorerTarget, formatSearchCitation } from '../../lib/searchUtils';
 import { getTokenClassName, tokenizeSourceLines } from '../../lib/syntaxHighlighter';
@@ -16,6 +16,15 @@ export interface SearchResultCardProps {
 
 export function SearchResultCard({ repositoryId, item, rank }: SearchResultCardProps) {
   const [copiedKind, setCopiedKind] = useState<'path' | 'citation' | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const explorerTo = buildExplorerTarget(repositoryId, item.file_path, item.start_line);
   const tokenized = useMemo(
@@ -27,7 +36,13 @@ export function SearchResultCard({ repositoryId, item, rank }: SearchResultCardP
     try {
       await navigator.clipboard.writeText(value);
       setCopiedKind(kind);
-      window.setTimeout(() => setCopiedKind(null), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedKind(null);
+      }, 2000);
     } catch {
       setCopiedKind(null);
     }

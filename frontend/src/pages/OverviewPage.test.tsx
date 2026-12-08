@@ -161,7 +161,7 @@ describe('OverviewPage, Placeholders, Mobile Nav, and 404', () => {
     });
   });
 
-  it('renders milestone placeholders without fabricating feature data', async () => {
+  it('renders unanalyzed security route honestly without fabricating finding data', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
@@ -172,16 +172,36 @@ describe('OverviewPage, Placeholders, Mobile Nav, and 404', () => {
         if (url.endsWith('/repositories/repo-xyz')) {
           return jsonResponse(MOCK_REPO);
         }
+        if (url.endsWith('/repositories/repo-xyz/parse/status')) {
+          return jsonResponse({
+            repository_id: 'repo-xyz',
+            status: 'not_parsed',
+            parse_run_id: null,
+            parsed_files_count: 0,
+            failed_files_count: 0,
+            skipped_files_count: 0,
+            unsupported_files_count: 0,
+            total_symbols: 0,
+            total_dependencies: 0,
+            circular_cycles_count: 0,
+            parsed_at: null,
+            error_message: null,
+          });
+        }
         return jsonResponse({}, 404);
       }),
     );
 
     renderAppAtRoute('/repos/repo-xyz/security');
 
-    expect(
-      screen.getByRole('heading', { name: 'Security' }),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/coming in m7\.4/i)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /security & code quality/i }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/repository ingestion is incomplete/i),
+      ).toBeInTheDocument();
+    });
   });
 
   it('supports mobile menu drawer and renders branded 404 on unknown routes', async () => {
