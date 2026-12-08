@@ -181,7 +181,7 @@ describe('QA utilities, RepositoryQaPage lifecycle, citations, and safety', () =
     const user = userEvent.setup();
     renderAppAtRoute('/qa');
 
-    expect(screen.getByRole('heading', { name: 'Repository AI Assistant' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Repository AI Assistant' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /go to repository overview/i })).toHaveAttribute(
       'href',
       '/',

@@ -6,7 +6,7 @@ export function Skeleton({ className = '' }: SkeletonProps) {
   return (
     <div
       aria-hidden="true"
-      className={`animate-pulse rounded-md bg-elevated/90 ${className}`.trim()}
+      className={`animate-pulse motion-reduce:animate-none rounded-md bg-elevated/90 ${className}`.trim()}
     />
   );
 }

@@ -322,7 +322,7 @@ describe('Findings utilities, SecurityPage lifecycle, filters, pagination, and s
     renderAppAtRoute('/security');
 
     expect(
-      screen.getByRole('heading', { name: /security & code quality dashboard/i }),
+      await screen.findByRole('heading', { name: /security & code quality dashboard/i }),
     ).toBeInTheDocument();
 
     await user.type(screen.getByLabelText(/repository id/i), 'repo-unanalyzed');

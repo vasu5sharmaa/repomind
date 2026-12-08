@@ -180,7 +180,7 @@ describe('Search helpers, SearchPage readiness, validation, and isolation', () =
     const user = userEvent.setup();
     renderAppAtRoute('/search');
 
-    expect(screen.getByRole('heading', { name: 'Semantic Code Search' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Semantic Code Search' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /go to repository overview/i })).toHaveAttribute(
       'href',
       '/',

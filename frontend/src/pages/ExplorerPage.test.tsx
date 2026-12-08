@@ -176,7 +176,7 @@ describe('ExplorerPage', () => {
     renderAppAtRoute('/explorer');
 
     expect(
-      screen.getByRole('heading', { name: /repository explorer/i }),
+      await screen.findByRole('heading', { name: /repository explorer/i }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole('link', { name: /return to overview/i }),

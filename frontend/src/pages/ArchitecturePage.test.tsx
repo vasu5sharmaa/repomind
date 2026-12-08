@@ -461,7 +461,7 @@ describe('Architecture utilities, ArchitecturePage gating, React Flow canvas, an
     renderAppAtRoute('/architecture');
 
     expect(
-      screen.getByRole('heading', { name: /architecture & dependency graph/i }),
+      await screen.findByRole('heading', { name: /architecture & dependency graph/i }),
     ).toBeInTheDocument();
 
     await user.type(screen.getByLabelText(/repository id/i), 'repo-unparsed');
