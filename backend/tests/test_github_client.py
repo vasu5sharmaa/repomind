@@ -1,11 +1,13 @@
 """Unit tests for GitHubRepositoryFetcher metadata checks and GitPython clone options."""
 
+import io
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import httpx
 import pytest
-from git import GitCommandError, Repo
 
 from app.core.exceptions import (
     InvalidRepositoryURLError,
@@ -110,31 +112,67 @@ def test_clone_repository_uses_safe_flags_and_maps_errors(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verifies safe Git flags (depth=1, symlinks=false, no prompt) and repo.close()."""
+    """Verifies safe Git CLI flags, isolated env, error mapping, timeout kill, and cap."""
     captured: dict[str, object] = {}
-    closed = {"called": False}
 
-    class DummyRepo:
-        def close(self) -> None:
-            closed["called"] = True
+    class DummyProc:
+        def __init__(
+            self,
+            *,
+            returncode: int = 0,
+            stderr: bytes = b"",
+            timeout_wait: bool = False,
+            stay_running: bool = False,
+        ):
+            self.pid = 424242
+            self.stdout = io.BytesIO(b"")
+            self.stderr = io.BytesIO(stderr)
+            self._final_rc = returncode
+            self.returncode: int | None = None
+            self._timeout_wait = timeout_wait
+            self._stay_running = timeout_wait or stay_running
+            self.killed = False
 
-    def fake_clone_from(url: str, to_path: str, **kwargs):
-        captured["url"] = url
-        captured["to_path"] = to_path
+        def poll(self) -> int | None:
+            if not self._stay_running and not self.killed and self.returncode is None:
+                self.returncode = self._final_rc
+            return self.returncode
+
+        def wait(self, timeout: float | None = None) -> int:
+            if self._timeout_wait and not self.killed:
+                raise subprocess.TimeoutExpired(cmd="git", timeout=timeout or 1)
+            if self.returncode is None:
+                self.returncode = self._final_rc
+            return self.returncode
+
+        def kill(self) -> None:
+            self.killed = True
+            self.returncode = -9
+
+    def fake_popen(cmd, **kwargs):
+        captured["cmd"] = cmd
         captured["kwargs"] = kwargs
-        return DummyRepo()
+        return DummyProc(returncode=0)
 
-    monkeypatch.setattr(Repo, "clone_from", staticmethod(fake_clone_from))
     monkeypatch.setenv("GIT_EXTERNAL_DIFF", "malicious_cmd")
-    fetcher = GitHubRepositoryFetcher(max_repo_size_mb=50)
+    fetcher = GitHubRepositoryFetcher(
+        max_repo_size_mb=50,
+        popen_fn=fake_popen,
+        git_executable="git",
+    )
     target = tmp_path / "cloned"
     fetcher.clone_repository("https://github.com/octocat/hello.git", target, branch="main")
 
-    assert closed["called"] is True
+    cmd = captured["cmd"]
     kwargs = captured["kwargs"]
+    assert isinstance(cmd, list)
+    assert cmd[:4] == ["git", "clone", "--depth", "1"]
+    assert "--no-recurse-submodules" in cmd
+    assert "--branch" in cmd and "main" in cmd
+    assert cmd[-3:] == ["--", "https://github.com/octocat/hello.git", str(target)]
     assert isinstance(kwargs, dict)
-    assert kwargs["depth"] == 1
-    assert kwargs["branch"] == "main"
+    assert kwargs["shell"] is False
+    assert kwargs["stdin"] is subprocess.DEVNULL
     env = kwargs["env"]
     assert env["GIT_TERMINAL_PROMPT"] == "0"
     assert env["GIT_CONFIG_NOSYSTEM"] == "1"
@@ -150,12 +188,114 @@ def test_clone_repository_uses_safe_flags_and_maps_errors(
     assert cfg["submodule.recurse"] == "false"
     assert cfg["core.fsmonitor"] == "false"
 
-    def failing_clone(*_args, **_kwargs):
-        raise GitCommandError("clone", 128, stderr="Authentication failed for repo")
-
-    monkeypatch.setattr(Repo, "clone_from", staticmethod(failing_clone))
+    failing_fetcher = GitHubRepositoryFetcher(
+        max_repo_size_mb=50,
+        popen_fn=lambda *_args, **_kwargs: DummyProc(
+            returncode=128,
+            stderr=b"fatal: Authentication failed for 'https://github.com/octocat/private.git'",
+        ),
+        git_executable="git",
+    )
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "partial.txt").write_text("partial", encoding="utf-8")
     with pytest.raises(RepositoryNotFoundOrPrivateError):
-        fetcher.clone_repository("https://github.com/octocat/private.git", target)
+        failing_fetcher.clone_repository("https://github.com/octocat/private.git", target)
+    assert not target.exists()
+
+    # Timeout terminates process and removes partial target directory
+    timed_proc = DummyProc(timeout_wait=True)
+    timeout_fetcher = GitHubRepositoryFetcher(
+        max_repo_size_mb=50,
+        clone_timeout_seconds=1,
+        popen_fn=lambda *_args, **_kwargs: timed_proc,
+        git_executable="git",
+    )
+    timeout_target = tmp_path / "timed_clone"
+    timeout_target.mkdir(parents=True, exist_ok=True)
+    (timeout_target / "partial.tmp").write_text("leftover", encoding="utf-8")
+    with pytest.raises(RepositoryNetworkError, match="timed out"):
+        timeout_fetcher.clone_repository("https://github.com/octocat/slow.git", timeout_target)
+    assert timed_proc.killed is True
+    assert not timeout_target.exists()
+
+    # Output cap overflow kills runaway process
+    overflow_proc = DummyProc(returncode=0, stderr=b"x" * 80_000, stay_running=True)
+    cap_fetcher = GitHubRepositoryFetcher(
+        max_repo_size_mb=50,
+        popen_fn=lambda *_args, **_kwargs: overflow_proc,
+        git_executable="git",
+    )
+    with pytest.raises(RepositoryNetworkError, match="safety cap"):
+        cap_fetcher.clone_repository("https://github.com/octocat/noisy.git", tmp_path / "noisy")
+    assert overflow_proc.killed is True
+
+
+def _is_pid_running(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return False
+        try:
+            exit_code = ctypes.c_ulong()
+            if ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return exit_code.value == STILL_ACTIVE
+            return False
+        finally:
+            ctypes.windll.kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    # Treat zombie children (defunct until reaped by init) cleanly
+    stat_path = Path(f"/proc/{pid}/stat")
+    if stat_path.exists():
+        content = stat_path.read_text(encoding="utf-8", errors="ignore")
+        rparen = content.rfind(")")
+        if rparen != -1 and len(content) > rparen + 2 and content[rparen + 2] == "Z":
+            return False
+    return True
+
+
+def test_clone_repository_real_subprocess_timeout_terminates_cleanly(tmp_path: Path) -> None:
+    """Real parent+grandchild process tree exceeds timeout, gets terminated, and cleans up."""
+    import time
+
+    child_pid_file = tmp_path / "grandchild.pid"
+    parent_script = (
+        "import pathlib, subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"pathlib.Path({str(child_pid_file)!r}).write_text(str(child.pid), encoding='utf-8')\n"
+        "time.sleep(60)\n"
+    )
+
+    def spawn_tree(_cmd, **kwargs):
+        return subprocess.Popen([sys.executable, "-c", parent_script], **kwargs)
+
+    fetcher = GitHubRepositoryFetcher(
+        max_repo_size_mb=50,
+        clone_timeout_seconds=1,
+        popen_fn=spawn_tree,
+        git_executable="git",
+    )
+    target = tmp_path / "hanging_clone"
+    target.mkdir(parents=True, exist_ok=True)
+    with pytest.raises(RepositoryNetworkError, match="timed out"):
+        fetcher.clone_repository("https://github.com/octocat/hang.git", target)
+    assert not target.exists()
+
+    assert child_pid_file.exists(), "Parent process did not spawn tracked grandchild before timeout"
+    child_pid = int(child_pid_file.read_text(encoding="utf-8").strip())
+    for _ in range(40):
+        if not _is_pid_running(child_pid):
+            break
+        time.sleep(0.05)
+    assert not _is_pid_running(child_pid), f"Grandchild PID {child_pid} survived process-tree kill"
 
 
 def test_clone_repository_rejects_redirects_bad_urls_and_sanitizes_secrets(

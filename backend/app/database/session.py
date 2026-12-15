@@ -57,6 +57,8 @@ def init_db(engine: Engine) -> None:
             try:
                 Base.metadata.create_all(bind=conn)
                 _ensure_m6_lease_columns_on_conn(conn)
+                _ensure_m8_repo_inflight_index_on_conn(conn)
+                _ensure_m8_index_lease_columns_on_conn(conn)
                 conn.exec_driver_sql("COMMIT")
             except Exception:
                 conn.exec_driver_sql("ROLLBACK")
@@ -66,6 +68,91 @@ def init_db(engine: Engine) -> None:
     with engine.begin() as conn:
         Base.metadata.create_all(bind=conn)
         _ensure_m6_lease_columns_on_conn(conn)
+
+
+def _ensure_m8_repo_inflight_index_on_conn(conn: Connection) -> None:
+    """Reconcile legacy repo rows, add lease columns, and enforce in-flight uniqueness."""
+    inspector = inspect(conn)
+    if "repositories" not in inspector.get_table_names():
+        return
+
+    existing_cols = {col["name"] for col in inspector.get_columns("repositories")}
+    if "owner_token" not in existing_cols:
+        conn.execute(text("ALTER TABLE repositories ADD COLUMN owner_token VARCHAR(64)"))
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_repositories_owner_token "
+                "ON repositories (owner_token)"
+            )
+        )
+    if "lease_expires_at" not in existing_cols:
+        conn.execute(text("ALTER TABLE repositories ADD COLUMN lease_expires_at DATETIME"))
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_repositories_lease_expires_at "
+                "ON repositories (lease_expires_at)"
+            )
+        )
+
+    # Resolve any legacy duplicate in-flight rows deterministically before creating unique index
+    conn.execute(
+        text(
+            "UPDATE repositories "
+            "SET status = 'failed', "
+            "    local_path = NULL, "
+            "    owner_token = NULL, "
+            "    lease_expires_at = NULL, "
+            "    error_message = COALESCE(error_message, "
+            "      'Resolved duplicate legacy in-flight repository record during migration.') "
+            "WHERE status IN ('pending', 'cloning', 'scanning') "
+            "  AND id NOT IN ("
+            "    SELECT id FROM ("
+            "      SELECT r1.id FROM repositories r1 "
+            "      WHERE r1.status IN ('pending', 'cloning', 'scanning') "
+            "        AND NOT EXISTS ("
+            "          SELECT 1 FROM repositories r2 "
+            "          WHERE r2.status IN ('pending', 'cloning', 'scanning') "
+            "            AND r2.url = r1.url "
+            "            AND COALESCE(r2.default_branch, '') = COALESCE(r1.default_branch, '') "
+            "            AND (r2.created_at > r1.created_at "
+            "                 OR (r2.created_at = r1.created_at AND r2.id > r1.id))"
+            "        )"
+            "    )"
+            "  )"
+        )
+    )
+
+    conn.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_one_inflight_repo_per_url_branch "
+            "ON repositories (url, COALESCE(default_branch, '')) "
+            "WHERE status IN ('pending', 'cloning', 'scanning')"
+        )
+    )
+
+
+def _ensure_m8_index_lease_columns_on_conn(conn: Connection) -> None:
+    """Add M8 lease columns to legacy index_generations tables cleanly."""
+    inspector = inspect(conn)
+    if "index_generations" not in inspector.get_table_names():
+        return
+    existing_cols = {col["name"] for col in inspector.get_columns("index_generations")}
+    if "owner_token" not in existing_cols:
+        conn.execute(text("ALTER TABLE index_generations ADD COLUMN owner_token VARCHAR(64)"))
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_index_generations_owner_token "
+                "ON index_generations (owner_token)"
+            )
+        )
+    if "lease_expires_at" not in existing_cols:
+        conn.execute(text("ALTER TABLE index_generations ADD COLUMN lease_expires_at DATETIME"))
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_index_generations_lease_expires_at "
+                "ON index_generations (lease_expires_at)"
+            )
+        )
 
 
 def _build_m6_lease_migration_statements(existing_columns: set[str]) -> list[str]:

@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from fastapi import Request
 from sqlalchemy.orm import Session
 
+from app.core.concurrency import HeavyJobLimiter
 from app.core.config import Settings
 from app.embeddings.embedder import EmbeddingProvider, get_shared_embedding_provider
 from app.embeddings.vector_store import FaissVectorStore
@@ -33,6 +34,11 @@ def get_db(request: Request) -> Iterator[Session]:
         db.close()
 
 
+def get_heavy_job_limiter(request: Request) -> HeavyJobLimiter | None:
+    """Return app-scoped HeavyJobLimiter when initialized."""
+    return getattr(request.app.state, "heavy_job_limiter", None)
+
+
 def get_ingestion_service(request: Request) -> RepositoryIngestionService:
     """Return configured RepositoryIngestionService (or test-injected instance)."""
     custom_service = getattr(request.app.state, "ingestion_service", None)
@@ -41,6 +47,7 @@ def get_ingestion_service(request: Request) -> RepositoryIngestionService:
     return RepositoryIngestionService(
         settings=request.app.state.settings,
         vector_store=get_vector_store(request),
+        job_limiter=get_heavy_job_limiter(request),
     )
 
 
@@ -49,7 +56,10 @@ def get_parsing_service(request: Request) -> CodeParsingService:
     custom_service = getattr(request.app.state, "parsing_service", None)
     if custom_service is not None:
         return custom_service
-    return CodeParsingService(settings=request.app.state.settings)
+    return CodeParsingService(
+        settings=request.app.state.settings,
+        job_limiter=get_heavy_job_limiter(request),
+    )
 
 
 def get_embedding_provider(request: Request) -> EmbeddingProvider:
@@ -82,6 +92,7 @@ def get_indexing_service(request: Request) -> SemanticIndexingService:
         settings=request.app.state.settings,
         embedder=get_embedding_provider(request),
         vector_store=get_vector_store(request),
+        job_limiter=get_heavy_job_limiter(request),
     )
 
 
@@ -121,7 +132,10 @@ def get_architecture_analysis_service(request: Request) -> ArchitectureAnalysisS
     custom_service = getattr(request.app.state, "architecture_analysis_service", None)
     if custom_service is not None:
         return custom_service
-    return ArchitectureAnalysisService(settings=request.app.state.settings)
+    return ArchitectureAnalysisService(
+        settings=request.app.state.settings,
+        job_limiter=get_heavy_job_limiter(request),
+    )
 
 
 def get_source_content_service(request: Request) -> SourceContentService:

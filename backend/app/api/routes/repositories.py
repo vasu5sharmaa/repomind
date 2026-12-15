@@ -99,10 +99,12 @@ def get_repository_files(
     repository_id: str,
     language: str | None = Query(
         default=None,
+        max_length=64,
         description="Filter files by detected language.",
     ),
     path_prefix: str | None = Query(
         default=None,
+        max_length=1024,
         description="Filter files by relative path prefix.",
     ),
     limit: int = Query(

@@ -202,3 +202,10 @@ class UnsupportedSourceFileError(RepoMindError):
 
     status_code = 422
     error_code = "unsupported_source_file"
+
+
+class ServiceBusyError(RepoMindError):
+    """Raised when the single-process heavy-job concurrency budget is saturated."""
+
+    status_code = 503
+    error_code = "server_busy"

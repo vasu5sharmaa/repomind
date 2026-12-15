@@ -115,14 +115,17 @@ def get_repository_symbols(
     repository_id: str,
     file_path: str | None = Query(
         default=None,
+        max_length=1024,
         description="Filter symbols by exact relative file path.",
     ),
     kind: str | None = Query(
         default=None,
+        max_length=64,
         description="Filter by symbol kind (function, async_function, class, method, etc.).",
     ),
     name: str | None = Query(
         default=None,
+        max_length=255,
         description="Case-insensitive substring filter on symbol name.",
     ),
     limit: int = Query(default=200, ge=1, le=1000, description="Maximum symbols to return."),
@@ -177,14 +180,17 @@ def get_repository_imports(
     repository_id: str,
     file_path: str | None = Query(
         default=None,
+        max_length=1024,
         description="Filter imports by source file path.",
     ),
     category: str | None = Query(
         default=None,
+        max_length=64,
         description="Filter by category (internal, external, stdlib, unresolved).",
     ),
     resolution_status: str | None = Query(
         default=None,
+        max_length=64,
         description="Filter by resolution status (resolved, unresolved).",
     ),
     limit: int = Query(default=200, ge=1, le=1000, description="Maximum imports to return."),

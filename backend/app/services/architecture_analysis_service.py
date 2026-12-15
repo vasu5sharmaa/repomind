@@ -8,6 +8,7 @@ import threading
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 
@@ -44,6 +45,7 @@ from app.analyzers.source_snapshot import (
     collect_source_snapshot,
     verify_snapshot_unchanged,
 )
+from app.core.concurrency import HeavyJobLimiter
 from app.core.config import Settings
 from app.core.exceptions import (
     AnalysisConflictError,
@@ -363,6 +365,7 @@ class ArchitectureAnalysisService:
         tool_probe: Callable[..., RuffToolIdentity] | None = None,
         health_scorer: Callable[..., ScoreBreakdownSchema] = compute_health_scores,
         now_fn: Callable[[], datetime] = _utc_now,
+        job_limiter: HeavyJobLimiter | None = None,
     ) -> None:
         self.settings = settings
         self._graph_builder = graph_builder
@@ -374,6 +377,12 @@ class ArchitectureAnalysisService:
         self._tool_probe = tool_probe
         self._health_scorer = health_scorer
         self._now_fn = now_fn
+        self.job_limiter = job_limiter
+
+    def _acquire_job_slot(self, operation: str):
+        if self.job_limiter is None:
+            return nullcontext()
+        return self.job_limiter.acquire_slot(operation=operation)
 
     def _resolve_tool_identity(self, *, repo_root: Path | None) -> RuffToolIdentity:
         if not self.settings.analysis_ruff_enabled:
@@ -662,6 +671,55 @@ class ArchitectureAnalysisService:
         ):
             return self._build_run_response(active_run, is_stale=False)
 
+        inflight = db.scalar(
+            select(RepositoryAnalysisRun.id).where(
+                RepositoryAnalysisRun.repository_id == repository_id,
+                RepositoryAnalysisRun.status.in_(("pending", "running")),
+                or_(
+                    RepositoryAnalysisRun.lease_expires_at.is_(None),
+                    RepositoryAnalysisRun.lease_expires_at > _as_utc(self._now_fn()),
+                ),
+            )
+        )
+        if inflight is not None:
+            raise AnalysisConflictError(
+                f"Static analysis for repository '{repository_id}' is already in progress."
+            )
+
+        with self._acquire_job_slot("static analysis"):
+            return self._execute_analysis_run(
+                db,
+                repository_id=repository_id,
+                repository=repository,
+                parse_run=parse_run,
+                expected_parse_run_id=expected_parse_run_id,
+                initial_local_path=initial_local_path,
+                repo_root=repo_root,
+                repo_files=repo_files,
+                repo_fingerprint=repo_fingerprint,
+                include_ruff=include_ruff,
+                use_ruff_effective=use_ruff_effective,
+                tool_identity=tool_identity,
+                config_fingerprint=config_fingerprint,
+            )
+
+    def _execute_analysis_run(
+        self,
+        db: Session,
+        *,
+        repository_id: str,
+        repository: Repository,
+        parse_run: RepositoryParseRun,
+        expected_parse_run_id: str,
+        initial_local_path: str,
+        repo_root: Path,
+        repo_files: list[RepositoryFile],
+        repo_fingerprint: str,
+        include_ruff: bool,
+        use_ruff_effective: bool,
+        tool_identity: RuffToolIdentity,
+        config_fingerprint: str,
+    ) -> AnalyzeRepositoryResponse:
         # Stage 2: Reserve generation ownership & initial lease in a short committed transaction
         run_id = str(uuid.uuid4())
         owner_token = str(uuid.uuid4())

@@ -3,14 +3,17 @@
 import hashlib
 import logging
 import re
+import threading
 import uuid
-from datetime import UTC, datetime
+from contextlib import nullcontext
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.concurrency import HeavyJobLimiter
 from app.core.config import Settings
 from app.core.exceptions import (
     IndexCorruptError,
@@ -87,6 +90,7 @@ class SemanticIndexingService:
         *,
         embedder: EmbeddingProvider | None = None,
         vector_store: FaissVectorStore | None = None,
+        job_limiter: HeavyJobLimiter | None = None,
     ) -> None:
         self.settings = settings
         self.embedder = embedder or get_shared_embedding_provider(settings)
@@ -94,6 +98,12 @@ class SemanticIndexingService:
             indexes_dir=settings.indexes_dir,
             max_cached_indexes=settings.max_loaded_faiss_indexes,
         )
+        self.job_limiter = job_limiter
+
+    def _acquire_job_slot(self, operation: str):
+        if self.job_limiter is None:
+            return nullcontext()
+        return self.job_limiter.acquire_slot(operation=operation)
 
     def _get_completed_repository(self, db: Session, repository_id: str) -> Repository:
         repository = db.get(Repository, repository_id)
@@ -224,7 +234,43 @@ class SemanticIndexingService:
         ):
             return active_gen
 
+        inflight = db.scalar(
+            select(IndexGeneration.id).where(
+                IndexGeneration.repository_id == repository_id,
+                IndexGeneration.status == "building",
+            )
+        )
+        if inflight is not None:
+            raise IndexingConflictError(
+                f"Indexing for repository '{repository_id}' is already in progress."
+            )
+
+        with self._acquire_job_slot("semantic indexing"):
+            return self._execute_index_build(
+                db,
+                repository_id=repository_id,
+                repo_root=repo_root,
+                repo_files=repo_files,
+                parse_run=parse_run,
+                expected_parse_run_id=expected_parse_run_id,
+                repo_fingerprint=repo_fingerprint,
+            )
+
+    def _execute_index_build(
+        self,
+        db: Session,
+        *,
+        repository_id: str,
+        repo_root: Path,
+        repo_files: list[RepositoryFile],
+        parse_run: RepositoryParseRun | None,
+        expected_parse_run_id: str | None,
+        repo_fingerprint: str,
+    ) -> IndexGeneration:
         generation_id = str(uuid.uuid4())
+        owner_token = uuid.uuid4().hex
+        reserve_now = _utc_now()
+        lease_delta = timedelta(seconds=self.settings.analysis_lease_seconds)
         gen_dir = self.vector_store.generation_dir_for(repository_id, generation_id)
 
         # Database-level concurrency lock enforced via unique partial index on status='building'
@@ -241,6 +287,8 @@ class SemanticIndexingService:
             vector_count=0,
             index_dir=str(gen_dir),
             index_sha256="",
+            owner_token=owner_token,
+            lease_expires_at=reserve_now + lease_delta,
         )
         try:
             db.add(building_gen)
@@ -250,6 +298,55 @@ class SemanticIndexingService:
             raise IndexingConflictError(
                 f"Indexing for repository '{repository_id}' is already in progress."
             ) from exc
+
+        stop_hb_event = threading.Event()
+        lease_lost_event = threading.Event()
+        hb_thread: threading.Thread | None = None
+        bind = db.get_bind()
+        if str(getattr(bind, "url", "")) != "sqlite:///:memory:":
+            hb_factory = sessionmaker(
+                bind=bind,
+                autoflush=False,
+                autocommit=False,
+                expire_on_commit=False,
+            )
+
+            def _heartbeat_loop() -> None:
+                interval = float(self.settings.analysis_heartbeat_interval_seconds)
+                while not stop_hb_event.wait(interval):
+                    hb_now = _utc_now()
+                    try:
+                        with hb_factory() as hb_db:
+                            res = hb_db.execute(
+                                update(IndexGeneration)
+                                .execution_options(synchronize_session=False)
+                                .where(
+                                    IndexGeneration.id == generation_id,
+                                    IndexGeneration.repository_id == repository_id,
+                                    IndexGeneration.owner_token == owner_token,
+                                    IndexGeneration.status == "building",
+                                )
+                                .values(lease_expires_at=hb_now + lease_delta)
+                            )
+                            hb_db.commit()
+                            if (res.rowcount or 0) != 1:
+                                lease_lost_event.set()
+                                break
+                    except SQLAlchemyError:
+                        lease_lost_event.set()
+                        break
+
+            hb_thread = threading.Thread(
+                target=_heartbeat_loop,
+                name=f"repomind-index-{generation_id[:8]}",
+                daemon=True,
+            )
+            hb_thread.start()
+
+        def _stop_heartbeat() -> None:
+            stop_hb_event.set()
+            if hb_thread is not None and hb_thread.is_alive():
+                hb_thread.join(timeout=2.0)
 
         try:
             symbols_by_file: dict[str, list[CodeSymbol]] = {}
@@ -306,6 +403,54 @@ class SemanticIndexingService:
                 vectors=vectors,
             )
 
+            _stop_heartbeat()
+            if lease_lost_event.is_set():
+                raise IndexingConflictError(
+                    f"Indexing lease for generation '{generation_id}' was lost before activation."
+                )
+
+            # Revalidate repository completion state & input fingerprint before atomic swap.
+            db.expire_all()
+            current_repo = db.get(Repository, repository_id)
+            if (
+                current_repo is None
+                or current_repo.status != "completed"
+                or not current_repo.local_path
+            ):
+                raise IndexingConflictError(
+                    f"Repository '{repository_id}' changed state while indexing was in progress."
+                )
+            current_repo_files = list(
+                db.scalars(
+                    select(RepositoryFile)
+                    .where(RepositoryFile.repository_id == repository_id)
+                    .order_by(RepositoryFile.path.asc())
+                ).all()
+            )
+            current_fingerprint = compute_repo_fingerprint(current_repo_files)
+            current_parse = self._get_expected_parse_run(db, repository_id, current_repo_files)
+            current_parse_id = current_parse.id if current_parse is not None else None
+            if (
+                current_fingerprint != repo_fingerprint
+                or current_parse_id != expected_parse_run_id
+            ):
+                raise IndexingConflictError(
+                    f"Repository '{repository_id}' parse or file state changed during indexing."
+                )
+
+            ownership_ok = db.scalar(
+                select(IndexGeneration.id).where(
+                    IndexGeneration.id == generation_id,
+                    IndexGeneration.repository_id == repository_id,
+                    IndexGeneration.owner_token == owner_token,
+                    IndexGeneration.status == "building",
+                )
+            )
+            if ownership_ok is None:
+                raise IndexingConflictError(
+                    f"Indexing lease for generation '{generation_id}' was lost before activation."
+                )
+
             # Activate new generation atomically in SQLite, preserving old one on any failure
             prior_active = list(
                 db.scalars(
@@ -338,50 +483,88 @@ class SemanticIndexingService:
                 for idx, chunk in enumerate(chunks)
             ]
             db.add_all(chunk_rows)
+            db.flush()
 
-            current_gen = db.get(IndexGeneration, generation_id)
-            assert current_gen is not None
-            current_gen.status = "active"
-            current_gen.is_active = True
-            current_gen.chunk_count = len(chunks)
-            current_gen.vector_count = artifacts.vector_count
-            current_gen.index_sha256 = artifacts.index_sha256
-            current_gen.activated_at = _utc_now()
-            current_gen.error_message = None
+            act_upd = db.execute(
+                update(IndexGeneration)
+                .execution_options(synchronize_session=False)
+                .where(
+                    IndexGeneration.id == generation_id,
+                    IndexGeneration.repository_id == repository_id,
+                    IndexGeneration.owner_token == owner_token,
+                    IndexGeneration.status == "building",
+                )
+                .values(
+                    status="active",
+                    is_active=True,
+                    chunk_count=len(chunks),
+                    vector_count=artifacts.vector_count,
+                    index_sha256=artifacts.index_sha256,
+                    activated_at=_utc_now(),
+                    error_message=None,
+                    owner_token=None,
+                    lease_expires_at=None,
+                )
+            )
+            if (act_upd.rowcount or 0) != 1:
+                db.rollback()
+                raise IndexingConflictError(
+                    f"Indexing lease for generation '{generation_id}' was lost during activation."
+                )
 
             db.commit()
-            db.refresh(current_gen)
+            db.expire_all()
+            current_gen = db.get(IndexGeneration, generation_id)
+            assert current_gen is not None
 
         except Exception as exc:
+            _stop_heartbeat()
             db.rollback()
             self.vector_store.invalidate_generation(gen_dir)
             try:
-                safe_rmtree(gen_dir)
+                safe_rmtree(gen_dir, expected_parent=self.settings.indexes_dir)
             except OSError:
                 logger.warning("Failed to remove failed generation dir %s", gen_dir)
 
             try:
-                failed_gen = db.get(IndexGeneration, generation_id)
-                if failed_gen is not None:
-                    failed_gen.status = "failed"
-                    failed_gen.is_active = False
-                    failed_gen.error_message = _sanitize_index_error_message(
-                        str(exc),
-                        self.settings.data_dir,
-                        self.settings.indexes_dir,
-                        self.settings.repos_dir,
-                        repo_root,
-                        gen_dir,
+                fail_res = db.execute(
+                    update(IndexGeneration)
+                    .execution_options(synchronize_session=False)
+                    .where(
+                        IndexGeneration.id == generation_id,
+                        IndexGeneration.repository_id == repository_id,
+                        IndexGeneration.owner_token == owner_token,
+                        IndexGeneration.status == "building",
                     )
-                db.execute(
-                    delete(CodeChunk).where(CodeChunk.generation_id == generation_id)
+                    .values(
+                        status="failed",
+                        is_active=False,
+                        owner_token=None,
+                        lease_expires_at=None,
+                        error_message=_sanitize_index_error_message(
+                            str(exc),
+                            self.settings.data_dir,
+                            self.settings.indexes_dir,
+                            self.settings.repos_dir,
+                            repo_root,
+                            gen_dir,
+                        ),
+                    )
                 )
+                if (fail_res.rowcount or 0) == 1:
+                    db.execute(
+                        delete(CodeChunk)
+                        .execution_options(synchronize_session=False)
+                        .where(CodeChunk.generation_id == generation_id)
+                    )
                 db.commit()
             except SQLAlchemyError:
                 db.rollback()
                 logger.exception("Failed to record failed generation state for %s", generation_id)
 
             raise
+        finally:
+            _stop_heartbeat()
 
         # Post-activation cleanup of superseded generations (never touches active generation)
         self._cleanup_superseded_generations(
@@ -425,7 +608,7 @@ class SemanticIndexingService:
                 db.rollback()
                 continue
             try:
-                safe_rmtree(old_dir)
+                safe_rmtree(old_dir, expected_parent=self.settings.indexes_dir)
             except OSError:
                 logger.warning("Could not delete superseded generation dir %s", old_dir)
 
@@ -657,55 +840,111 @@ class SemanticIndexingService:
         return active, ordered_results
 
 
-def recover_interrupted_index_generations(db: Session, settings: Settings) -> None:
-    """Recover crashed builds and clean orphan generation dirs without deleting active ones."""
-    # 1. Mark any interrupted 'building' rows as failed so repositories are never stuck locked
-    interrupted = list(
+def recover_interrupted_index_generations(
+    db: Session,
+    settings: Settings,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Recover expired 'building' rows and clean orphan dirs without touching active leases."""
+    current_now = now or _utc_now()
+    recovered_count = 0
+
+    # 1. Recover ONLY unleased or expired 'building' rows using ownership-fenced updates.
+    stale_builds = list(
         db.scalars(
-            select(IndexGeneration).where(IndexGeneration.status == "building")
+            select(IndexGeneration).where(
+                IndexGeneration.status == "building",
+                or_(
+                    IndexGeneration.lease_expires_at.is_(None),
+                    IndexGeneration.lease_expires_at <= current_now,
+                ),
+            )
         ).all()
     )
-    if interrupted:
-        for gen in interrupted:
-            gen.status = "failed"
-            gen.is_active = False
-            gen.error_message = "Interrupted during server restart or process crash."
-            db.execute(delete(CodeChunk).where(CodeChunk.generation_id == gen.id))
+    for gen in stale_builds:
+        owner_pred = (
+            IndexGeneration.owner_token.is_(None)
+            if gen.owner_token is None
+            else IndexGeneration.owner_token == gen.owner_token
+        )
+        upd = db.execute(
+            update(IndexGeneration)
+            .execution_options(synchronize_session=False)
+            .where(
+                IndexGeneration.id == gen.id,
+                IndexGeneration.status == "building",
+                owner_pred,
+                or_(
+                    IndexGeneration.lease_expires_at.is_(None),
+                    IndexGeneration.lease_expires_at <= current_now,
+                ),
+            )
+            .values(
+                status="failed",
+                is_active=False,
+                owner_token=None,
+                lease_expires_at=None,
+                error_message="Interrupted during server restart or process crash.",
+            )
+        )
+        if (upd.rowcount or 0) == 1:
+            db.execute(
+                delete(CodeChunk)
+                .execution_options(synchronize_session=False)
+                .where(CodeChunk.generation_id == gen.id)
+            )
+            recovered_count += 1
+    if recovered_count:
         db.commit()
+        db.expire_all()
 
-    # 2. Identify active generation IDs — NEVER delete active generations
-    active_ids = set(
+    # 2. Protect active AND still-building generation IDs — NEVER delete active workspaces.
+    protected_ids = set(
         db.scalars(
-            select(IndexGeneration.id).where(IndexGeneration.is_active.is_(True))
+            select(IndexGeneration.id).where(
+                or_(
+                    IndexGeneration.is_active.is_(True),
+                    IndexGeneration.status == "building",
+                )
+            )
         ).all()
     )
     active_repo_ids = set(db.scalars(select(Repository.id)).all())
 
     indexes_root = settings.indexes_dir.resolve()
-    if not indexes_root.exists():
-        return
+    if not indexes_root.exists() or indexes_root.is_symlink():
+        return recovered_count
 
     for repo_dir in list(indexes_root.iterdir()):
-        if not repo_dir.is_dir():
+        if not (repo_dir.is_dir() or repo_dir.is_symlink()):
             continue
         if repo_dir.name not in active_repo_ids:
             try:
-                safe_rmtree(repo_dir)
+                safe_rmtree(repo_dir, expected_parent=indexes_root)
             except OSError:
                 logger.warning("Failed to remove orphan repo index dir %s", repo_dir)
             continue
 
         gens_dir = repo_dir / "generations"
+        if gens_dir.is_symlink():
+            try:
+                safe_rmtree(gens_dir, expected_parent=repo_dir)
+            except OSError:
+                logger.warning("Failed to remove symlinked generations dir %s", gens_dir)
+            continue
         if not gens_dir.is_dir():
             continue
 
         for gen_dir in list(gens_dir.iterdir()):
-            if not gen_dir.is_dir():
+            if not (gen_dir.is_dir() or gen_dir.is_symlink()):
                 continue
-            if gen_dir.name in active_ids:
+            if gen_dir.name in protected_ids:
                 continue
             try:
-                safe_rmtree(gen_dir)
+                safe_rmtree(gen_dir, expected_parent=gens_dir)
                 logger.info("Removed orphan/superseded generation directory %s", gen_dir)
             except OSError:
                 logger.warning("Failed to remove orphan generation dir %s", gen_dir)
+
+    return recovered_count

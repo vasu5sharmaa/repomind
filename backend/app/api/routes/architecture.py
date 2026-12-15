@@ -129,14 +129,17 @@ def get_repository_analysis_findings(
     repository_id: str,
     category: str | None = Query(
         default=None,
+        max_length=64,
         description="Filter by category (architecture, quality, security).",
     ),
     severity: str | None = Query(
         default=None,
+        max_length=64,
         description="Filter by severity (critical, high, medium, low, info).",
     ),
     source: str | None = Query(
         default=None,
+        max_length=64,
         description="Filter by scanner source (architecture, ast_quality, ast_security, ruff).",
     ),
     file_path: str | None = Query(

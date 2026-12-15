@@ -111,9 +111,14 @@ class Settings(BaseSettings):
     max_file_count: int = 2000
     max_single_file_size_bytes: int = 1_048_576  # 1 MB
     max_source_content_bytes: int = Field(default=524_288, ge=1024, le=1_048_576)
-    max_request_body_bytes: int = 1_048_576  # 1 MiB
+    max_request_body_bytes: int = Field(
+        default=1_048_576,
+        ge=1,
+        le=10_485_760,
+    )  # 1 MiB (cap 10 MiB)
+    max_concurrent_heavy_jobs: int = Field(default=3, ge=1, le=16)
     github_request_timeout_seconds: float = 15.0
-    git_clone_timeout_seconds: int = 90
+    git_clone_timeout_seconds: int = Field(default=90, ge=1, le=600)
     auto_parse_on_read: bool = False
 
     # Milestone 4: Code chunking, embeddings, and FAISS vector search

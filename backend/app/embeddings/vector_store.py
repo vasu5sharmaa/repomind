@@ -3,7 +3,9 @@
 import hashlib
 import json
 import logging
+import os
 import threading
+import unicodedata
 from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -14,6 +16,8 @@ from app.core.exceptions import (
     IndexCorruptError,
     RepositorySecurityError,
 )
+from app.services.file_scanner import _is_reparse_or_symlink
+from app.services.source_content_service import _WINDOWS_RESERVED_DEVICE_NAMES
 
 logger = logging.getLogger(__name__)
 
@@ -61,22 +65,64 @@ class FaissVectorStore:
     """Manages immutable IndexFlatIP generation files with LRU caching and exact search."""
 
     def __init__(self, *, indexes_dir: Path, max_cached_indexes: int = 4) -> None:
-        self.indexes_dir = indexes_dir.resolve()
+        self._configured_indexes_dir = Path(indexes_dir)
+        self.indexes_dir = self._configured_indexes_dir.resolve()
         self.max_cached_indexes = max(1, max_cached_indexes)
         self._cache_lock = threading.Lock()
         self._index_cache: OrderedDict[tuple[str, str], object] = OrderedDict()
 
+    @staticmethod
+    def _validate_storage_segment(value: str, *, label: str) -> str:
+        if (
+            not isinstance(value, str)
+            or not value
+            or value != value.strip()
+            or value in {".", ".."}
+            or "/" in value
+            or "\\" in value
+            or ":" in value
+            or "\x00" in value
+            or any(ord(ch) < 32 for ch in value)
+            or value.endswith(".")
+            or value.endswith(" ")
+        ):
+            raise RepositorySecurityError(f"Unsafe {label} identifier rejected.")
+        normalized_stem = unicodedata.normalize("NFKC", value.split(".", 1)[0])
+        base_stem = normalized_stem.strip().rstrip(".").upper()
+        if base_stem in _WINDOWS_RESERVED_DEVICE_NAMES:
+            raise RepositorySecurityError(f"Reserved device name rejected for {label}.")
+        return value
+
+    def _reject_reparse_or_symlink_ancestors(self, *paths: Path) -> None:
+        if _is_reparse_or_symlink(self._configured_indexes_dir):
+            raise RepositorySecurityError("Symlink or junction detected at indexes root.")
+        for path in paths:
+            if _is_reparse_or_symlink(path):
+                raise RepositorySecurityError("Symlink or junction detected in index storage path.")
+
     def generation_dir_for(self, repository_id: str, generation_id: str) -> Path:
         """Return a validated, repository-isolated generation directory path."""
-        candidate = (self.indexes_dir / repository_id / "generations" / generation_id).resolve()
-        if not candidate.is_relative_to(self.indexes_dir):
+        safe_repo_id = self._validate_storage_segment(repository_id, label="repository_id")
+        safe_gen_id = self._validate_storage_segment(generation_id, label="generation_id")
+        raw_repo_dir = self._configured_indexes_dir / safe_repo_id
+        raw_gens_dir = raw_repo_dir / "generations"
+        raw_gen_dir = raw_gens_dir / safe_gen_id
+        self._reject_reparse_or_symlink_ancestors(raw_repo_dir, raw_gens_dir, raw_gen_dir)
+
+        candidate = (self.indexes_dir / safe_repo_id / "generations" / safe_gen_id).resolve()
+        expected_parent = (self.indexes_dir / safe_repo_id / "generations").resolve()
+        if not candidate.is_relative_to(expected_parent) or candidate == expected_parent:
             raise RepositorySecurityError("Generation directory escaped configured indexes root.")
         return candidate
 
     def repo_indexes_dir(self, repository_id: str) -> Path:
         """Return validated root index directory for a repository."""
-        candidate = (self.indexes_dir / repository_id).resolve()
-        if not candidate.is_relative_to(self.indexes_dir):
+        safe_repo_id = self._validate_storage_segment(repository_id, label="repository_id")
+        raw_repo_dir = self._configured_indexes_dir / safe_repo_id
+        self._reject_reparse_or_symlink_ancestors(raw_repo_dir)
+
+        candidate = (self.indexes_dir / safe_repo_id).resolve()
+        if not candidate.is_relative_to(self.indexes_dir) or candidate == self.indexes_dir:
             raise RepositorySecurityError("Repository index directory escaped indexes root.")
         return candidate
 
@@ -116,7 +162,10 @@ class FaissVectorStore:
             arr = np.ascontiguousarray(arr / norms, dtype=np.float32)
             index.add(arr)
 
-        faiss.write_index(index, str(index_file))
+        index_tmp = gen_dir / f".index.{os.getpid()}.tmp"
+        manifest_tmp = gen_dir / f".manifest.{os.getpid()}.tmp"
+        faiss.write_index(index, str(index_tmp))
+        os.replace(index_tmp, index_file)
         index_sha256 = _sha256_file(index_file)
 
         manifest_payload = {
@@ -129,7 +178,8 @@ class FaissVectorStore:
             "vector_count": vector_count,
             "index_sha256": index_sha256,
         }
-        manifest_file.write_text(json.dumps(manifest_payload, indent=2), encoding="utf-8")
+        manifest_tmp.write_text(json.dumps(manifest_payload, indent=2), encoding="utf-8")
+        os.replace(manifest_tmp, manifest_file)
 
         # Pre-activation validation: re-read from disk and verify counts, dims, IDs, and manifest
         self._validate_files_on_disk(
@@ -400,9 +450,9 @@ class FaissVectorStore:
             for pos in order
         ]
 
-    def invalidate_generation(self, gen_dir: Path) -> None:
+    def invalidate_generation(self, gen_dir: Path | str) -> None:
         """Evict any cached index entries matching gen_dir."""
-        target = str(gen_dir.resolve())
+        target = str(Path(gen_dir).resolve())
         with self._cache_lock:
             keys = [k for k in self._index_cache if k[0] == target]
             for key in keys:

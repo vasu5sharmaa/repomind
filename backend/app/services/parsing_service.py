@@ -2,7 +2,10 @@
 
 import json
 import logging
+import threading
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
 from pathlib import Path, PurePosixPath
 
@@ -16,9 +19,11 @@ from app.analyzers.dependency_analyzer import (
     extract_declared_packages,
 )
 from app.analyzers.python_parser import PythonAstParser
+from app.core.concurrency import HeavyJobLimiter
 from app.core.config import Settings
 from app.core.exceptions import (
     RepoMindError,
+    RepositoryConflictError,
     RepositoryLimitExceededError,
     RepositoryNotFoundError,
     RepositoryNotParsedError,
@@ -35,6 +40,36 @@ from app.services.file_scanner import _validate_safe_entry
 
 logger = logging.getLogger(__name__)
 
+_PARSE_REGISTRY_LOCK = threading.Lock()
+_PARSE_LOCKS: dict[str, tuple[threading.Lock, int]] = {}
+
+
+@contextmanager
+def _acquire_repo_parse_lock(repository_id: str) -> Iterator[None]:
+    """Serialize in-process parse_repository operations per repository without global locking."""
+    with _PARSE_REGISTRY_LOCK:
+        entry = _PARSE_LOCKS.get(repository_id)
+        if entry is None:
+            lock = threading.Lock()
+            _PARSE_LOCKS[repository_id] = (lock, 1)
+        else:
+            lock, refcount = entry
+            _PARSE_LOCKS[repository_id] = (lock, refcount + 1)
+
+    lock.acquire()
+    try:
+        yield
+    finally:
+        lock.release()
+        with _PARSE_REGISTRY_LOCK:
+            current = _PARSE_LOCKS.get(repository_id)
+            if current is not None:
+                cur_lock, refcount = current
+                if refcount <= 1:
+                    _PARSE_LOCKS.pop(repository_id, None)
+                else:
+                    _PARSE_LOCKS[repository_id] = (cur_lock, refcount - 1)
+
 
 def build_default_parser_registry() -> ParserRegistry:
     """Create the default parser registry (Python AST now; extensible for Tree-sitter)."""
@@ -50,9 +85,17 @@ class CodeParsingService:
         self,
         settings: Settings,
         registry: ParserRegistry | None = None,
+        *,
+        job_limiter: HeavyJobLimiter | None = None,
     ) -> None:
         self.settings = settings
         self.registry = registry or build_default_parser_registry()
+        self.job_limiter = job_limiter
+
+    def _acquire_job_slot(self, operation: str):
+        if self.job_limiter is None:
+            return nullcontext()
+        return self.job_limiter.acquire_slot(operation=operation)
 
     def _get_completed_repository(self, db: Session, repository_id: str) -> Repository:
         repository = db.get(Repository, repository_id)
@@ -92,7 +135,27 @@ class CodeParsingService:
         *,
         force_reparse: bool = False,
     ) -> tuple[RepositoryParseRun, list[ParsedFile]]:
-        """Parse scanned source files and extract dependencies atomically."""
+        """Parse scanned source files and extract dependencies atomically.
+
+        Coordinates concurrent in-process parse calls per repository_id; SQLite
+        write serialization protects cross-process DB swaps atomically.
+        """
+        with _acquire_repo_parse_lock(repository_id):
+            return self._parse_repository_locked(
+                db,
+                repository_id,
+                force_reparse=force_reparse,
+            )
+
+    def _parse_repository_locked(
+        self,
+        db: Session,
+        repository_id: str,
+        *,
+        force_reparse: bool = False,
+    ) -> tuple[RepositoryParseRun, list[ParsedFile]]:
+        """Execute parsing while holding the per-repository coordination lock."""
+        db.expire_all()
         repository = self._get_completed_repository(db, repository_id)
 
         existing_run = db.scalar(
@@ -128,6 +191,22 @@ class CodeParsingService:
                 f"Repository exceeds maximum parseable file count of {limit}."
             )
 
+        with self._acquire_job_slot("code parsing"):
+            return self._execute_parse_and_persist(
+                db,
+                repository_id=repository_id,
+                repo_root=repo_root,
+                repo_files=repo_files,
+            )
+
+    def _execute_parse_and_persist(
+        self,
+        db: Session,
+        *,
+        repository_id: str,
+        repo_root: Path,
+        repo_files: list[RepositoryFile],
+    ) -> tuple[RepositoryParseRun, list[ParsedFile]]:
         # Phase 1: Perform ALL parsing and dependency analysis in memory before mutating DB.
         scanned_paths = [item.path for item in repo_files]
         python_paths = [item.path for item in repo_files if item.language == "Python"]
@@ -286,6 +365,12 @@ class CodeParsingService:
 
         # Phase 2: Atomic swap in DB — rollback preserves previous successful state on failure.
         try:
+            db.expire_all()
+            current_repo = db.get(Repository, repository_id)
+            if current_repo is None or current_repo.status != "completed":
+                raise RepositoryConflictError(
+                    f"Repository '{repository_id}' changed state while parsing was in progress."
+                )
             db.execute(delete(CodeDependency).where(CodeDependency.repository_id == repository_id))
             db.execute(delete(CodeSymbol).where(CodeSymbol.repository_id == repository_id))
             db.execute(delete(ParsedFile).where(ParsedFile.repository_id == repository_id))
